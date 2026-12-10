@@ -816,6 +816,8 @@ void SessionsTableWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
+    QWidget::changeEvent(event);
+
 
 void SessionsTableWidget::retranslateUi()
 {

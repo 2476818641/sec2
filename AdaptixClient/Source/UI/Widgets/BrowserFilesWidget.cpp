@@ -691,6 +691,8 @@ void BrowserFilesWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
+    QWidget::changeEvent(event);
+
 
 void BrowserFilesWidget::retranslateUi()
 {

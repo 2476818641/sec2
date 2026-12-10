@@ -77,9 +77,15 @@ func validConfig(config string) error {
 		return errors.New("domain is required")
 	}
 
-	keyLen := len(conf.EncryptKey)
-	if keyLen < 6 || keyLen > 32 {
-		return errors.New("encrypt_key must be 6-32 characters")
+	// Must match the http listener: 32 hex characters == 16 raw bytes for AES-128,
+	// anything else makes hex.DecodeString fail later at runtime.
+	if len(conf.EncryptKey) != 32 {
+		return errors.New("encrypt_key must be 32 hex characters")
+	}
+	for _, c := range conf.EncryptKey {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return errors.New("encrypt_key must be 32 hex characters")
+		}
 	}
 
 	return nil

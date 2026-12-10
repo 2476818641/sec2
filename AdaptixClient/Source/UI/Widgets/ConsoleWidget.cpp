@@ -650,6 +650,8 @@ void ConsoleWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
+    QWidget::changeEvent(event);
+
 
 void ConsoleWidget::retranslateUi()
 {

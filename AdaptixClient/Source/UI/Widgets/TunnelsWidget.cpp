@@ -280,6 +280,8 @@ void TunnelsWidget::changeEvent(QEvent* event)
     }
     DockTab::changeEvent(event);
 }
+    QWidget::changeEvent(event);
+
 
 void TunnelsWidget::retranslateUi()
 {

@@ -224,18 +224,15 @@ func (t *TransportHTTP) Start(ts Teamserver) error {
 			return fmt.Errorf("failed to load certificate: %v", err)
 		}
 
+		// 兼容性说明（域前置/CDN 回源）：
+		// 1) 不再显式限制 CipherSuites —— 原列表只留了 6 个 TLS1.2 套件，缺少 CHACHA20
+		//    与部分 ECDSA 组合，某些 CDN 回源或中间盒会握手失败；Go 默认套件已排除静态 RSA 等弱项。
+		// 2) 显式声明 ALPN，确保 CDN 侧能协商 h2/http1.1（自定义 TLSConfig 会覆盖 ServeTLS 的自动补全）。
 		t.Server.TLSConfig = &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			MinVersion:   tls.VersionTLS12,
 			MaxVersion:   tls.VersionTLS13,
-			CipherSuites: []uint16{
-				tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-				tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-				tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-				tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-				tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
-				tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
-			},
+			NextProtos:   []string{"h2", "http/1.1"},
 		}
 
 		go func() {

@@ -466,6 +466,8 @@ void DownloadsWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
+    QWidget::changeEvent(event);
+
 
 void DownloadsWidget::retranslateUi()
 {
