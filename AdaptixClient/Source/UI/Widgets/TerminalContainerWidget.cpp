@@ -106,7 +106,7 @@ void TerminalTab::createUI()
     line_3->setMinimumHeight(20);
 
     smartOutputCheckBox = new QCheckBox("Smart Output", this);
-    smartOutputCheckBox->setToolTip("Filter duplicated output in Shell mode");
+    smartOutputCheckBox->setToolTip(tr("Filter duplicated output in Shell mode"));
     smartOutputCheckBox->setVisible(terminalMode == TerminalModeShell);
     connect(smartOutputCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         smartOutputEnabled = checked;

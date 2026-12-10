@@ -122,7 +122,7 @@ void DialogSyncPacket::finish()
         .arg(seconds, 0, 'f', 2);
 
     logProgressLabel->setText(completeMsg);
-    cancelButton->setText("Close");
+    cancelButton->setText(tr("Close"));
     cancelButton->setEnabled(true);
     disconnect(cancelButton, &QPushButton::clicked, this, &DialogSyncPacket::onCancel);
     connect(cancelButton, &QPushButton::clicked, splashScreen, &QWidget::close);
@@ -134,7 +134,7 @@ void DialogSyncPacket::error(const QString& message)
 {
     logProgressLabel->setText("Error: " + message);
     progressBar->setValue(0);
-    cancelButton->setText("Close");
+    cancelButton->setText(tr("Close"));
     cancelButton->setEnabled(true);
     disconnect(cancelButton, &QPushButton::clicked, this, &DialogSyncPacket::onCancel);
     connect(cancelButton, &QPushButton::clicked, splashScreen, &QWidget::close);

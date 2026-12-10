@@ -332,7 +332,7 @@ void DialogSettings::createUI()
     headerFont.setBold(true);
     labelHeader->setFont(headerFont);
     labelHeader->setContentsMargins(0, 0, 0, 10);
-    labelHeader->setText("Main settings");
+    labelHeader->setText(tr("Main settings"));
 
     lineFrame = new QFrame(this);
     lineFrame->setFrameShape(QFrame::HLine);

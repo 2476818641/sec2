@@ -13,7 +13,7 @@ DialogAgentData::~DialogAgentData() = default;
 
 void DialogAgentData::createUI()
 {
-    this->setWindowTitle("Set Agent Data");
+    this->setWindowTitle(tr("Set Agent Data"));
     this->setProperty("Main", "base");
     this->setMinimumWidth(450);
 
@@ -76,13 +76,13 @@ void DialogAgentData::createUI()
 
     labelOs = new QLabel("OS:", this);
     inputOs = new QComboBox(this);
-    inputOs->addItem("Windows", OS_WINDOWS);
-    inputOs->addItem("Linux", OS_LINUX);
-    inputOs->addItem("macOS", OS_MAC);
-    inputOs->addItem("Unknown", OS_UNKNOWN);
+    inputOs->addItem(tr("Windows"), OS_WINDOWS);
+    inputOs->addItem(tr("Linux"), OS_LINUX);
+    inputOs->addItem(tr("macOS"), OS_MAC);
+    inputOs->addItem(tr("Unknown"), OS_UNKNOWN);
 
     inputOsDesc = new QLineEdit(this);
-    inputOsDesc->setPlaceholderText("description");
+    inputOsDesc->setPlaceholderText(tr("description"));
 
     labelGmtOffset = new QLabel("GMT Offset:", this);
     inputGmtOffset = new QSpinBox(this);

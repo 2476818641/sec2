@@ -804,6 +804,38 @@
         <source>All Files (*.*)</source>
         <translation type="vanished">所有文件 (*.*)</translation>
     </message>
+    <message>
+        <source>↑</source>
+        <translation>↑</translation>
+    </message>
+    <message>
+        <source>↓</source>
+        <translation>↓</translation>
+    </message>
+    <message>
+        <source>Required parameter 'listener_type' is missing</source>
+        <translation>缺少必需参数 'listener_type'</translation>
+    </message>
+    <message>
+        <source>Required parameter 'agent' is missing</source>
+        <translation>缺少必需参数 'agent'</translation>
+    </message>
+    <message>
+        <source>Required parameter 'config' is missing</source>
+        <translation>缺少必需参数 'config'</translation>
+    </message>
+    <message>
+        <source>%1 | %2</source>
+        <translation>%1 | %2</translation>
+    </message>
+    <message>
+        <source>dd.MM hh:mm</source>
+        <translation>dd.MM hh:mm</translation>
+    </message>
+    <message>
+        <source>...</source>
+        <translation>…</translation>
+    </message>
 </context>
 <context>
     <name>DialogConnect</name>
@@ -1070,6 +1102,10 @@
     <message>
         <source>Password must be set</source>
         <translation type="vanished">必须设置密码</translation>
+    </message>
+    <message>
+        <source>Required parameter '%1' is missing</source>
+        <translation>缺少必需参数 '%1'</translation>
     </message>
 </context>
 <context>
@@ -1553,6 +1589,26 @@
     <message>
         <source>Response timeout</source>
         <translation type="vanished">响应超时</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
+    </message>
+    <message>
+        <source>dd.MM hh:mm</source>
+        <translation>dd.MM hh:mm</translation>
+    </message>
+    <message>
+        <source>Required parameter 'type' is missing</source>
+        <translation>缺少必需参数 'type'</translation>
+    </message>
+    <message>
+        <source>Required parameter 'config' is missing</source>
+        <translation>缺少必需参数 'config'</translation>
+    </message>
+    <message>
+        <source>%1 | %2</source>
+        <translation>%1 | %2</translation>
     </message>
 </context>
 <context>
@@ -2589,6 +2645,10 @@
         <source>Are you sure you want to remove the &apos;%1&apos; listener?</source>
         <translation>确定要删除监听器 &apos;%1&apos; 吗？</translation>
     </message>
+    <message>
+        <source>Are you sure you want to remove the '%1' listener?</source>
+        <translation>确定要移除监听器 '%1' 吗？</translation>
+    </message>
 </context>
 <context>
     <name>LogsWidget</name>
@@ -3005,6 +3065,22 @@ If you want to hide the record, simply choose: &apos;Item -&gt; Hide on Client&a
         <source>only active</source>
         <translation>仅活跃</translation>
     </message>
+    <message>
+        <source>Are you sure you want to delete all agent console data and history from server (tasks will not be deleted from TaskManager)?</source>
+        <translation>确定要删除服务器上所有 Agent 的控制台数据与历史记录吗？（任务不会从任务管理器中删除）</translation>
+    </message>
+    <message>
+        <source>Are you sure you want to delete all information about the selected agents from the server?</source>
+        <translation>确定要从服务器删除所选 Agent 的全部信息吗？</translation>
+    </message>
+    <message>
+        <source>Are you sure you want to delete all information about the selected agents from the server?
+
+If you want to hide the record, simply choose: 'Item -&gt; Hide on Client'.</source>
+        <translation>确定要从服务器删除所选 Agent 的全部信息吗？
+
+如果你只是想隐藏记录，请选择：'Item -&gt; Hide on Client'。</translation>
+    </message>
 </context>
 <context>
     <name>TasksFilterProxyModel</name>
@@ -3270,6 +3346,58 @@ If you want to hide the record, simply choose: &apos;Item -&gt; Hide on Client&a
         <location filename="../../Libs/Konsole/Vt102Emulation.cpp" line="1692"/>
         <source>No keyboard translator available.  The information needed to convert key presses into characters to send to the terminal is missing.</source>
         <translation>没有可用的键盘转换器。将按键转换为终端字符所需的信息缺失。</translation>
+    </message>
+</context>
+<context>
+    <name>AxElementWrappers</name>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+</context>
+<context>
+    <name>DialogAgentData</name>
+    <message>
+        <source>Set Agent Data</source>
+        <translation>设置 Agent 数据</translation>
+    </message>
+    <message>
+        <source>Windows</source>
+        <translation>Windows</translation>
+    </message>
+    <message>
+        <source>Linux</source>
+        <translation>Linux</translation>
+    </message>
+    <message>
+        <source>macOS</source>
+        <translation>macOS</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>未知</translation>
+    </message>
+    <message>
+        <source>description</source>
+        <translation>描述</translation>
+    </message>
+</context>
+<context>
+    <name>DialogSyncPacket</name>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+</context>
+<context>
+    <name>TerminalContainerWidget</name>
+    <message>
+        <source>Filter duplicated output in Shell mode</source>
+        <translation>在 Shell 模式下过滤重复输出</translation>
     </message>
 </context>
 </TS>
