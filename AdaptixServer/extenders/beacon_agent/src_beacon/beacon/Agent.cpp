@@ -27,8 +27,7 @@ Agent::Agent()
 	pivotter    = new Pivotter();
 
 	SessionKey = (PBYTE) MemAllocLocal(16);
-	for (int i = 0; i < 16; i++)
-		SessionKey[i] = GenerateRandom32() % 0x100;
+	SecureRandomBytes(SessionKey, 16);
 }
 
 BOOL Agent::IsActive()

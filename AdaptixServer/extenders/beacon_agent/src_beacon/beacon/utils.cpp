@@ -1,4 +1,41 @@
 #include "ApiLoader.h"
+#include <intrin.h>
+
+//////////
+
+// Real entropy. advapi32!SystemFunction036 (RtlGenRandom) is resolved at runtime
+// through the agent's own API table, so the import profile stays unchanged.
+// The fallback is only a last resort (still used for the nonce prefix, never as
+// the sole source for a key when RtlGenRandom is available).
+typedef BOOLEAN (WINAPI *pfnRtlGenRandom)(PVOID, ULONG);
+
+void SecureRandomBytes(unsigned char* out, int len)
+{
+	if (!out || len <= 0)
+		return;
+
+	static pfnRtlGenRandom fnGen = NULL;
+	static BOOL             tried = FALSE;
+	if (!tried) {
+		tried = TRUE;
+		HMODULE hAdv = ApiWin->LoadLibraryA("advapi32.dll");
+		if (hAdv)
+			fnGen = (pfnRtlGenRandom)ApiWin->GetProcAddress(hAdv, "SystemFunction036");
+	}
+	if (fnGen && fnGen(out, (ULONG)len))
+		return;
+
+	static volatile LONG64 ctr = 0;
+	unsigned __int64 mix = __rdtsc()
+	                     ^ ((unsigned __int64)ApiWin->GetTickCount() << 19)
+	                     ^ ((unsigned __int64)InterlockedIncrement64(&ctr) * 0x9E3779B97F4A7C15ULL);
+	for (int i = 0; i < len; i++) {
+		mix ^= mix << 13;
+		mix ^= mix >> 7;
+		mix ^= mix << 17;
+		out[i] = (unsigned char)(mix >> 24);
+	}
+}
 
 //////////
 

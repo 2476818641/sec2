@@ -8,10 +8,6 @@ import (
 	"io"
 )
 
-func RC4Crypt(data []byte, key []byte) ([]byte, error) {
-	return AESGCMDecrypt(data, key)
-}
-
 func AESGCMEncrypt(plaintext []byte, key []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {

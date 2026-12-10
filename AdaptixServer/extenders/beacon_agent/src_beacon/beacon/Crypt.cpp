@@ -1,6 +1,27 @@
 #include "Crypt.h"
 #include "utils.h"
 
+// --- GCM nonce construction -------------------------------------------------
+// The old code filled the 96-bit nonce from GenerateRandom32(), i.e. an LCG that
+// is re-seeded with GetTickCount() on every call: two messages in the same
+// millisecond could reuse a nonce, which is fatal for GCM (keystream reuse +
+// tag forgery). Uniqueness must not depend on RNG quality, so we use a per
+// process random prefix plus a 64-bit counter (NIST SP800-38D, deterministic IV).
+static unsigned char g_noncePrefix[4] = { 0, 0, 0, 0 };
+static volatile LONG64 g_nonceCounter = 0;
+static BOOL            g_nonceSeeded  = FALSE;
+
+static void NextNonce(unsigned char* nonce12)
+{
+	if (!g_nonceSeeded) {
+		SecureRandomBytes(g_noncePrefix, sizeof(g_noncePrefix));
+		g_nonceSeeded = TRUE;
+	}
+	LONG64 c = InterlockedIncrement64(&g_nonceCounter);
+	memcpy(nonce12, g_noncePrefix, 4);
+	memcpy(nonce12 + 4, (const void*)&c, 8);
+}
+
 // AES-128 S-box
 static const unsigned char sbox[256] = {
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
@@ -203,9 +224,8 @@ void AESGCMEncrypt(const unsigned char* plaintext, int plainLen,
     unsigned char rk[176];
     aes_key_expansion(key, rk);
 
-    // Generate random nonce
-    for (int i = 0; i < 12; i++)
-        nonceOut[i] = GenerateRandom32() & 0xFF;
+    // Unique per message; no longer depends on the (weak) RNG.
+    NextNonce(nonceOut);
 
     // Build initial counter: nonce || counter(4 bytes, start at 1)
     unsigned char ctr[16];
@@ -295,46 +315,4 @@ int AESGCMDecrypt(const unsigned char* ciphertext, int cipherLen,
     }
 
     return 1;
-}
-
-void RC4Init(unsigned char* key, unsigned char* S, int keyLength) {
-    int i, j = 0;
-    unsigned char temp;
-
-    for (i = 0; i < 256; i++) {
-        S[i] = (unsigned char)i;
-    }
-
-    for (i = 0; i < 256; i++) {
-        j = (j + S[i] + key[i % keyLength]) % 256;
-        temp = S[i];
-        S[i] = S[j];
-        S[j] = temp;
-    }
-}
-
-void RC4EncryptDecrypt(unsigned char* data, int dataLength, unsigned char* S) {
-    int i = 0, j = 0, k;
-    unsigned char temp;
-
-    for (k = 0; k < dataLength; k++) {
-        i = (i + 1) % 256;
-        j = (j + S[i]) % 256;
-
-        temp = S[i];
-        S[i] = S[j];
-        S[j] = temp;
-
-        data[k] ^= S[(S[i] + S[j]) % 256];
-    }
-}
-
-void EncryptRC4(unsigned char* data, int dataLength, unsigned char* key, int keyLength) {
-    unsigned char S[256];
-    RC4Init(key, S, keyLength);
-    RC4EncryptDecrypt(data, dataLength, S);
-}
-
-void DecryptRC4(unsigned char* data, int dataLength, unsigned char* key, int keyLength) {
-    EncryptRC4(data, dataLength, key, keyLength);
 }

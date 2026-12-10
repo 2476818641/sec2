@@ -6,6 +6,8 @@
 
 LPVOID MemAllocLocal(DWORD bufferSize);
 
+void SecureRandomBytes(unsigned char* out, int len);
+
 LPVOID MemReallocLocal(LPVOID buffer, DWORD bufferSize);
 
 void MemFreeLocal(LPVOID* buffer, DWORD bufferSize);
