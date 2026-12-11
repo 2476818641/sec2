@@ -114,12 +114,14 @@ LPVOID GetSymbolAddress(HANDLE hModule, ULONG symbHash)
                     HMODULE hForwardModule = ApiWin->LoadLibraryA(moduleName);
 
                     if (hForwardModule) {
+                        /* 转发目标（通常是 KERNELBASE）里该名字一般是直接导出：
+                           先用 GetProcAddress 按名取（最可靠），失败再退回哈希查找。 */
+                        /* ApiWin->GetProcAddress 在 ApiLoader 解析同批符号时可能还没赋值
+                           （它自己就是被解析的对象之一），必须先判空，否则启动即崩。 */
                         LPVOID result = NULL;
-
-                        if (isApiSetDll) {
+                        if (ApiWin->GetProcAddress)
                             result = (LPVOID)ApiWin->GetProcAddress(hForwardModule, funcName);
-                        }
-                        else {
+                        if (!result) {
                             ULONG hashFunc = Djb2A((PUCHAR)funcName);
                             result = GetSymbolAddress(hForwardModule, hashFunc);
                         }

@@ -132,6 +132,30 @@ void* FindProcBySymbol(char* symbol)
 				resolved = (LPVOID)ApiWin->GetProcAddress(hModule, funcName);
 		}
 
+		/* 跨模块兜底：Win7+ 里大量 API 的名字只存在于 kernelbase（kernel32 只保留
+		   一部分转发名）。BOF 生态里习惯写 KERNEL32$Xxx，不兜底就会直接报
+		   BOF_ERROR_SYMBOL。这里依次试 kernelbase / kernel32 / advapi32 / ntdll。 */
+		if (!resolved && funcName) {
+			static HMODULE s_kernelbase = NULL;
+			if (!s_kernelbase)
+				s_kernelbase = ApiWin->LoadLibraryA("kernelbase.dll");
+
+			HMODULE mods[4];
+			int modCount = 0;
+			if (s_kernelbase)              mods[modCount++] = s_kernelbase;
+			if (SysModules && SysModules->Kernel32) mods[modCount++] = SysModules->Kernel32;
+			if (SysModules && SysModules->Advapi32) mods[modCount++] = SysModules->Advapi32;
+			if (SysModules && SysModules->Ntdll)    mods[modCount++] = SysModules->Ntdll;
+
+			for (int i = 0; i < modCount && !resolved; i++) {
+				if (mods[i] == hModule)
+					continue;
+				resolved = (LPVOID)ApiWin->GetProcAddress(mods[i], funcName);
+				if (!resolved)
+					resolved = GetSymbolAddress(mods[i], funcHash);
+			}
+		}
+
 		memset(symbolCopy, 0, StrLenA(symbol));
 
 		if (resolved)
