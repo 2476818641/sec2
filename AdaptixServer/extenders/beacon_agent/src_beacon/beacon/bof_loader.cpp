@@ -349,21 +349,26 @@ Packer* ObjectExecute(ULONG taskId, char* targetFuncName, unsigned char* coffFil
 	szMf = MAP_FUNCTIONS_SIZE;
 	mapFunctions = NULL;
 	NtAllocateVirtualMemory_SYSCALL(NtCurrentProcess(), (PVOID*)&mapFunctions, 0, &szMf, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-	if (mapFunctions) {
-		PVOID pBase = mapFunctions;
-		SIZE_T sz = MAP_FUNCTIONS_SIZE;
-		ULONG oldProt;
-		NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, PAGE_EXECUTE_READ, &oldProt);
-	}
 	if (!mapFunctions) {
 		BeaconOutput(BOF_ERROR_ALLOC, NULL, 0);
 		goto RET;
 	}
 
+	/* Relocations WRITE the resolved import pointers into mapFunctions, so the region
+	   must stay writable until ProcessRelocations() is done. It used to be flipped to
+	   PAGE_EXECUTE_READ right here, which made every BOF with imports fault on the first
+	   `mapFunctions[i] = procAddress` and kill the agent thread. Re-protect afterwards. */
 	result = ProcessRelocations(coffFile, pHeader, mapSections, pSymbolTable, mapFunctions);
 	if (!result) {
 
 		goto RET;
+	}
+
+	{
+		PVOID pBase = mapFunctions;
+		SIZE_T sz = MAP_FUNCTIONS_SIZE;
+		ULONG oldProt;
+		NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, PAGE_EXECUTE_READ, &oldProt);
 	}
 
 	ExecuteProc(entryFuncName, args, argsSize, pSymbolTable, pHeader, mapSections);
