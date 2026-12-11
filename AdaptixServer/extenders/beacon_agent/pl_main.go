@@ -1581,11 +1581,15 @@ func (ext *ExtenderAgent) ProcessData(agentData adaptix.AgentData, decryptedData
 	packer := CreatePacker(decompressed)
 
 	if false == packer.CheckPacker([]string{"int"}) {
+		Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_ERROR,
+			fmt.Sprintf("beacon reply rejected: %d bytes, shorter than the 4-byte size header", packer.Size()), "", false)
 		return errors.New("failed to unmarshal message")
 	}
 
 	size := packer.ParseInt32()
 	if size-4 != packer.Size() {
+		Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_ERROR,
+			fmt.Sprintf("beacon reply rejected: size header says %d bytes, payload carries %d", size, packer.Size()+4), "", false)
 		return errors.New("failed to unmarshal message")
 	}
 
@@ -2458,16 +2462,30 @@ func (ext *ExtenderAgent) ProcessData(agentData adaptix.AgentData, decryptedData
 
 		case COMMAND_TERMINATE:
 			if false == packer.CheckPacker([]string{"int"}) {
+				Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_ERROR, "terminate: malformed agent reply (no exit method)", "", false)
 				goto HANDLER
 			}
 			exitMethod := packer.ParseInt32()
+			exitName := "unknown"
 			if exitMethod == 1 {
 				task.Message = "The agent has completed its work (kill thread)"
+				exitName = "thread"
 			} else if exitMethod == 2 {
 				task.Message = "The agent has completed its work (kill process)"
+				exitName = "process"
 			}
 
-			_ = Ts.TsAgentTerminate(agentData.Id, task.TaskId)
+			/* Never swallow the callback result: a failed call used to be
+			   indistinguishable from "the agent ignored the terminate task". */
+			if err := Ts.TsAgentTerminate(agentData.Id, task.TaskId); err != nil {
+				task.MessageType = adaptix.MESSAGE_ERROR
+				task.Message = fmt.Sprintf("Terminate(%s) failed: %v", exitName, err)
+				Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_ERROR, task.Message, "", false)
+			} else {
+				Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_OUTPUT,
+					fmt.Sprintf("Terminate(%s) acknowledged by agent [task %s]: session marked Terminated, process should be gone",
+						exitName, task.TaskId), "", true)
+			}
 
 		case COMMAND_UNLINK:
 			if false == packer.CheckPacker([]string{"int", "byte"}) {
