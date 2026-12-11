@@ -1,4 +1,4 @@
-#include "Crypt.h"
+﻿#include "Crypt.h"
 #include "utils.h"
 
 // --- GCM nonce construction -------------------------------------------------
@@ -117,7 +117,7 @@ static void aes_encrypt_block(const unsigned char* in, unsigned char* out, const
             s[idx]   = a02 ^ a1 ^ a12 ^ a2 ^ a3 ^ rkp[idx];
             s[idx+1] = a0 ^ a12 ^ a2 ^ a22 ^ a3 ^ rkp[idx+1];
             s[idx+2] = a0 ^ a1 ^ a22 ^ a3 ^ a32 ^ rkp[idx+2];
-            s[idx+3] = a02 ^ a0 ^ a1 ^ a32 ^ a3 ^ rkp[idx+3];
+            s[idx+3] = a02 ^ a0 ^ a1 ^ a2 ^ a32 ^ rkp[idx+3];   /* 3a0 ^ a1 ^ a2 ^ 2a3 */
         }
     }
 
