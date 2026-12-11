@@ -65,6 +65,14 @@ static BOOL ResolveSyscallEntry(SYSCALL_ENTRY* entry, HMODULE hNtdll, ULONG hash
 	// fall back to this pointer when the stub cannot be built.
 	entry->pFunc = pFunc;
 
+#if !defined(_WIN64)
+	// BuildSyscallStub() emits x64 encodings (mov r10, rcx / syscall). The Makefile
+	// also produces 32-bit objects from this file, so a stub here would jump into
+	// x64 opcodes and crash; use the resolved ntdll export instead.
+	(void)hNtdll;
+	return FALSE;
+#endif
+
 	DWORD ssn = GetSyscallNumber(hNtdll, pFunc);
 	if (ssn == 0)
 		return FALSE;
