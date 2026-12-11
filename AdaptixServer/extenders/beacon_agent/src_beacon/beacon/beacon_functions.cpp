@@ -166,23 +166,35 @@ void BeaconPrintf(int type, const char* fmt, ...)
 	int length = 0;
 	va_list args;
 
-	va_start(args, fmt);
-	length = ApiWin->vsnprintf(NULL, 0, fmt, args);
-	va_end(args);
-
-	if (length == -1)
-		return;
-	length += 1;
-
-	char* tmp_output = (char*)MemAllocLocal(length);
+	/* msvcrt 的 vsnprintf(NULL, 0, ...) 在旧语义下返回 -1，旧代码据此直接 return，
+	   于是所有 BOF 的 printf 输出都被吞掉（现象：BOF 执行了但没回显）。
+	   改为：先格式化到栈缓冲；返回"需要更大缓冲"时再按长度精确重来一次。 */
+	char    small[1024];
+	char*   buf   = small;
 
 	va_start(args, fmt);
-	length = ApiWin->vsnprintf(tmp_output, length, fmt, args);
+	length = ApiWin->vsnprintf(small, (int)sizeof(small), fmt, args);
 	va_end(args);
 
-	BofOutputToTask(type, (PBYTE)tmp_output, length);
+	if (length < 0)
+		length = (int)sizeof(small) - 1;
+	else if (length >= (int)sizeof(small)) {
+		int cap = length + 1;
+		buf = (char*)MemAllocLocal(cap);
+		if (!buf)
+			return;
+		va_start(args, fmt);
+		length = ApiWin->vsnprintf(buf, cap, fmt, args);
+		va_end(args);
+		if (length < 0)
+			length = cap - 1;
+	}
 
-	MemFreeLocal((LPVOID*)&tmp_output, length);
+	if (length > 0)
+		BofOutputToTask(type, (PBYTE)buf, length);
+
+	if (buf != small)
+		MemFreeLocal((LPVOID*)&buf, length + 1);
 }
 
 

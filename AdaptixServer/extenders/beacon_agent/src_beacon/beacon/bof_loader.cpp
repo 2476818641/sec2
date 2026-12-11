@@ -173,7 +173,9 @@ bool AllocateSections(unsigned char* coffFile, COF_HEADER* pHeader, PCHAR* mapSe
 			PVOID pBase = mapSections[i];
 			SIZE_T sz = pSec->SizeOfRawData;
 			ULONG oldProt;
-			NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, PAGE_EXECUTE_READ, &oldProt);
+			/* 可执行段给 RWX、数据段给 RW：BOF 要能写自己的全局变量，也要能跳进 .text */
+			DWORD prot = (pSec->Characteristics & IMAGE_SCN_MEM_EXECUTE) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
+			NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, prot, &oldProt);
 		}
 	}
 	return TRUE;
@@ -365,10 +367,12 @@ Packer* ObjectExecute(ULONG taskId, char* targetFuncName, unsigned char* coffFil
 	}
 
 	{
+		/* mapFunctions 是纯数据表（BOF 用 call [slot] 读指针），只需可读写；
+		   设成 PAGE_EXECUTE_READ 会让后续任何写入立刻访问违例。 */
 		PVOID pBase = mapFunctions;
 		SIZE_T sz = MAP_FUNCTIONS_SIZE;
 		ULONG oldProt;
-		NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, PAGE_EXECUTE_READ, &oldProt);
+		NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, PAGE_READWRITE, &oldProt);
 	}
 
 	ExecuteProc(entryFuncName, args, argsSize, pSymbolTable, pHeader, mapSections);
