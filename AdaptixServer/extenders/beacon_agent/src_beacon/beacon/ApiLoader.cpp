@@ -161,7 +161,11 @@ BOOL ApiLoad()
 		iphlpapi_c[11] = HdChrA('l');
 		iphlpapi_c[12] = HdChrA(0);
 	
-		HMODULE hIphlpapiModule = ApiWin->LoadLibraryA(iphlpapi_c);
+		/* decode: iphlpapi_c is built with HdChrA, so it still holds ciphertext */
+for (int i = 0; i < 13; i++)
+	iphlpapi_c[i] = HdChrA(iphlpapi_c[i]);
+
+HMODULE hIphlpapiModule = ApiWin->LoadLibraryA(iphlpapi_c);
 		SysModules->Iphlpapi = hIphlpapiModule;
 		if (hIphlpapiModule) {
 			ApiWin->GetAdaptersInfo = (decltype(GetAdaptersInfo)*) GetSymbolAddress(hIphlpapiModule, HASH_FUNC_GETADAPTERSINFO);
@@ -183,7 +187,11 @@ BOOL ApiLoad()
 		advapi32_c[11] = HdChrA('l');
 		advapi32_c[12] = HdChrA(0);
 
-		HMODULE hAdvapi32Module = ApiWin->LoadLibraryA(advapi32_c);
+		/* decode: advapi32_c is built with HdChrA, so it still holds ciphertext */
+for (int i = 0; i < 13; i++)
+	advapi32_c[i] = HdChrA(advapi32_c[i]);
+
+HMODULE hAdvapi32Module = ApiWin->LoadLibraryA(advapi32_c);
 		SysModules->Advapi32 = hAdvapi32Module;
 		if (hAdvapi32Module) {
 			ApiWin->GetTokenInformation		= (decltype(GetTokenInformation)*)     GetSymbolAddress(hAdvapi32Module, HASH_FUNC_GETTOKENINFORMATION);
@@ -211,7 +219,11 @@ BOOL ApiLoad()
 		msvcrt_c[9]  = HdChrA('l');
 		msvcrt_c[10] = HdChrA(0);
 
-		HMODULE hMsvcrtModule = ApiWin->LoadLibraryA(msvcrt_c);
+		/* decode: msvcrt_c is built with HdChrA, so it still holds ciphertext */
+for (int i = 0; i < 11; i++)
+	msvcrt_c[i] = HdChrA(msvcrt_c[i]);
+
+HMODULE hMsvcrtModule = ApiWin->LoadLibraryA(msvcrt_c);
 		SysModules->Msvcrt = hMsvcrtModule;
 		if (hMsvcrtModule) {
 #if defined(DEBUG)
@@ -235,7 +247,11 @@ BOOL ApiLoad()
 		ws2_32_c[9]  = HdChrA('l');
 		ws2_32_c[10] = HdChrA(0);
 
-		HMODULE hWs2_32Module = ApiWin->LoadLibraryA(ws2_32_c);
+		/* decode: ws2_32_c is built with HdChrA, so it still holds ciphertext */
+for (int i = 0; i < 11; i++)
+	ws2_32_c[i] = HdChrA(ws2_32_c[i]);
+
+HMODULE hWs2_32Module = ApiWin->LoadLibraryA(ws2_32_c);
 		SysModules->Ws2_32 = hWs2_32Module;
 		if (hWs2_32Module) {
 			ApiWin->WSAStartup      = (decltype(WSAStartup)*)      GetSymbolAddress(hWs2_32Module, HASH_FUNC_WSASTARTUP);
