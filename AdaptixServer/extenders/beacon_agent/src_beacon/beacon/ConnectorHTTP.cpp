@@ -195,6 +195,9 @@ void ConnectorHTTP::SendData(BYTE* data, ULONG data_size)
 {
 	this->recvSize = 0;
 	this->recvData = 0;
+	/* A fresh response always arrives framed by the listener page, so the
+	   ans_pre_size/ans_size window applies again. */
+	this->recvIsPlain = FALSE;
 
 	ULONG attempt = 0;
 	BOOL  connected = FALSE;
@@ -425,17 +428,21 @@ void ConnectorHTTP::SendData(BYTE* data, ULONG data_size)
 BYTE* ConnectorHTTP::RecvData()
 {
 	if (this->recvData)
-		return this->recvData + this->ans_pre_size;
+		return this->recvData + (this->recvIsPlain ? 0 : this->ans_pre_size);
 	else
 		return NULL;
 }
 
 int ConnectorHTTP::RecvSize()
 {
-	if (this->recvSize < this->ans_size)
+	/* Once Exchange() decrypted the payload in place, recvData already points at the
+	   plaintext and the page window must not be applied a second time. */
+	ULONG overhead = this->recvIsPlain ? 0 : this->ans_size;
+
+	if (this->recvSize < overhead)
 		return 0;
 
-	return this->recvSize - this->ans_size;
+	return this->recvSize - overhead;
 }
 
 void ConnectorHTTP::RecvClear()
@@ -475,8 +482,11 @@ void ConnectorHTTP::Exchange(BYTE* plainData, ULONG plainSize, BYTE* sessionKey)
 					this->functions->LocalFree(this->recvData);
 					this->recvData = plainBuf;
 					this->recvSize = plainLen;
-					this->ans_pre_size = 0;
-					this->ans_size = 0;
+					/* Do NOT zero ans_pre_size/ans_size here: they describe how the
+					   listener frames EVERY response (page-payload prefix/suffix). Zeroing
+					   them made the first task work and every later response fail to
+					   decrypt, because the page wrapper was no longer skipped. */
+					this->recvIsPlain = TRUE;
 				} else {
 					this->functions->LocalFree(plainBuf);
 				}

@@ -86,6 +86,7 @@ class ConnectorHTTP : public Connector
 	CHAR*  headers        = NULL;
 	ULONG  ans_size       = 0;
 	ULONG  ans_pre_size   = 0;
+	BOOL   recvIsPlain    = FALSE;   /* recvData already holds the decrypted payload */
 	BYTE   rotation_mode  = 0;
 
 	BYTE* recvData = NULL;
