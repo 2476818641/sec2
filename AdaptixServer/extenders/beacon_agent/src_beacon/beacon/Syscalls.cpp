@@ -61,8 +61,15 @@ static BOOL ResolveSyscallEntry(SYSCALL_ENTRY* entry, HMODULE hNtdll, ULONG hash
 	if (!pFunc)
 		return FALSE;
 
+	// Remember the direct export first: the stub is an optimisation, and callers
+	// fall back to this pointer when the stub cannot be built.
+	entry->pFunc = pFunc;
+
 	DWORD ssn = GetSyscallNumber(hNtdll, pFunc);
 	if (ssn == 0)
+		return FALSE;
+
+	if (!ApiWin->VirtualProtect)
 		return FALSE;
 
 	BYTE* stub = (BYTE*)ApiWin->VirtualAlloc(NULL, SYSCALL_STUB_SIZE,

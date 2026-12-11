@@ -19,6 +19,7 @@ typedef struct _SYSCALL_ENTRY
 	PVOID  pSyscallGadget;
 	DWORD  dwSSN;
 	PBYTE  pSyscallStub;
+	PVOID  pFunc;          // resolved ntdll export, used when the stub could not be built
 } SYSCALL_ENTRY, *PSYSCALL_ENTRY;
 
 //
@@ -318,8 +319,12 @@ DWORD GetSyscallNumber(PVOID pNtFunc);
 //
 // Inline wrapper helpers: cast stub to fn* and call
 //
+// Fall back to the real ntdll export when the stub is unavailable (SSN not
+// resolvable, VirtualProtect missing, allocation failure). Without this the
+// caller dereferences NULL and the whole agent dies at startup.
 #define SYSCALL_INVOKE(entry, fnType, ...) \
-	((fnType)((entry).pSyscallStub))(__VA_ARGS__)
+	((entry).pSyscallStub ? ((fnType)((entry).pSyscallStub))(__VA_ARGS__) \
+	                      : ((fnType)((entry).pFunc))(__VA_ARGS__))
 
 //
 // Inline syscall wrappers

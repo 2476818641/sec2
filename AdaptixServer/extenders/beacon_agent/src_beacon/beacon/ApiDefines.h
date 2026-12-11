@@ -90,6 +90,7 @@
 #define HASH_FUNC_RESETEVENT                         0x455f5749
 #define HASH_FUNC_SETNAMEDPIPEHANDLESTATE            0x89e25d30
 #define HASH_FUNC_SLEEP                              0x5b4b729d
+#define HASH_FUNC_VIRTUALPROTECT                     0x21d6b92c
 #define HASH_FUNC_VIRTUALALLOC                       0x63ce6376
 #define HASH_FUNC_VIRTUALFREE                        0xbd37a32d
 #define HASH_FUNC_WAITFORSINGLEOBJECT                0x471fd0f9
