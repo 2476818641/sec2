@@ -1,4 +1,4 @@
-#include <Agent/Agent.h>
+﻿#include <Agent/Agent.h>
 #include <UI/Widgets/SessionsTableWidget.h>
 #include <UI/Widgets/BrowserFilesWidget.h>
 #include <UI/Widgets/BrowserProcessWidget.h>
@@ -816,7 +816,6 @@ void SessionsTableWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
-    QWidget::changeEvent(event);
 
 
 void SessionsTableWidget::retranslateUi()

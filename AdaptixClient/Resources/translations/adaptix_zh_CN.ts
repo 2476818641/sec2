@@ -2715,6 +2715,31 @@
 <context>
     <name>QObject</name>
     <message>
+        <source>Set Agent Data</source>
+        <translation>设置 Agent 数据</translation>
+    </message>
+    <message>
+        <source>Windows</source>
+        <translation>Windows</translation>
+    </message>
+    <message>
+        <source>Linux</source>
+        <translation>Linux</translation>
+    </message>
+    <message>
+        <source>macOS</source>
+        <translation>macOS</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>未知</translation>
+    </message>
+    <message>
+        <source>description</source>
+        <translation>描述</translation>
+    </message>
+
+    <message>
         <location filename="../../Libs/Konsole/util/ColorScheme.cpp" line="237"/>
         <location filename="../../Libs/Konsole/util/ColorScheme.cpp" line="250"/>
         <source>Un-named Color Scheme</source>
@@ -3361,30 +3386,6 @@ If you want to hide the record, simply choose: 'Item -&gt; Hide on Client'.</sou
 </context>
 <context>
     <name>DialogAgentData</name>
-    <message>
-        <source>Set Agent Data</source>
-        <translation>设置 Agent 数据</translation>
-    </message>
-    <message>
-        <source>Windows</source>
-        <translation>Windows</translation>
-    </message>
-    <message>
-        <source>Linux</source>
-        <translation>Linux</translation>
-    </message>
-    <message>
-        <source>macOS</source>
-        <translation>macOS</translation>
-    </message>
-    <message>
-        <source>Unknown</source>
-        <translation>未知</translation>
-    </message>
-    <message>
-        <source>description</source>
-        <translation>描述</translation>
-    </message>
 </context>
 <context>
     <name>DialogSyncPacket</name>

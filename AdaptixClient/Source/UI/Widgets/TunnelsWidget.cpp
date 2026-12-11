@@ -1,4 +1,4 @@
-#include <UI/Widgets/TunnelsWidget.h>
+﻿#include <UI/Widgets/TunnelsWidget.h>
 #include <UI/Widgets/AdaptixWidget.h>
 #include <UI/Widgets/DockWidgetRegister.h>
 #include <Client/Requestor.h>
@@ -280,7 +280,6 @@ void TunnelsWidget::changeEvent(QEvent* event)
     }
     DockTab::changeEvent(event);
 }
-    QWidget::changeEvent(event);
 
 
 void TunnelsWidget::retranslateUi()

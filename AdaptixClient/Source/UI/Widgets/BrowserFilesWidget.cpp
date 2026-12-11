@@ -1,4 +1,4 @@
-#include <Agent/Agent.h>
+﻿#include <Agent/Agent.h>
 #include <Utils/FileSystem.h>
 #include <Utils/CustomElements.h>
 #include <Utils/NonBlockingDialogs.h>
@@ -691,7 +691,6 @@ void BrowserFilesWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
-    QWidget::changeEvent(event);
 
 
 void BrowserFilesWidget::retranslateUi()

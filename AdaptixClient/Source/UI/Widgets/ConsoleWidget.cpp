@@ -1,4 +1,4 @@
-#include <Agent/Agent.h>
+﻿#include <Agent/Agent.h>
 #include <UI/Widgets/AdaptixWidget.h>
 #include <UI/Widgets/ConsoleWidget.h>
 #include <UI/Widgets/DockWidgetRegister.h>
@@ -432,7 +432,7 @@ void ConsoleWidget::ProcessCmdResult(const QString &commandLine, const Commander
     }
 
     if (!fileTasks.isEmpty()) {
-        /// Async file upload flow — non-blocking
+        /// Async file upload flow 鈥?non-blocking
         this->ConsoleOutputPrompt(0, "", "", commandLine);
         this->ConsoleOutputMessage(0, "", CONSOLE_OUT_LOCAL_INFO, "Uploading file(s) to server...", "", false);
 
@@ -650,7 +650,6 @@ void ConsoleWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
-    QWidget::changeEvent(event);
 
 
 void ConsoleWidget::retranslateUi()

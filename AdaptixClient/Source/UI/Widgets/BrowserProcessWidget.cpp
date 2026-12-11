@@ -1,4 +1,4 @@
-#include <Agent/Agent.h>
+﻿#include <Agent/Agent.h>
 #include <Utils/CustomElements.h>
 #include <UI/Widgets/BrowserProcessWidget.h>
 #include <UI/Widgets/ConsoleWidget.h>
@@ -514,7 +514,6 @@ void BrowserProcessWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
-    QWidget::changeEvent(event);
 
 
 void BrowserProcessWidget::retranslateUi()

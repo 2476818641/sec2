@@ -1,4 +1,4 @@
-#include <Agent/Agent.h>
+﻿#include <Agent/Agent.h>
 #include <UI/Widgets/DownloadsWidget.h>
 #include <UI/Widgets/AdaptixWidget.h>
 #include <UI/Widgets/DockWidgetRegister.h>
@@ -466,7 +466,6 @@ void DownloadsWidget::changeEvent(QEvent* event)
         retranslateUi();
     DockTab::changeEvent(event);
 }
-    QWidget::changeEvent(event);
 
 
 void DownloadsWidget::retranslateUi()
