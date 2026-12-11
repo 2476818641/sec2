@@ -2346,6 +2346,9 @@ func (ext *ExtenderAgent) ProcessData(agentData adaptix.AgentData, decryptedData
 
 		case COMMAND_PS_RUN:
 			if false == packer.CheckPacker([]string{"int", "byte", "array"}) {
+				Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_ERROR,
+					fmt.Sprintf("[diag] ps run ack rejected: task=%s remaining=%d bytes (expected int+byte+array)",
+						task.TaskId, packer.Size()), "", false)
 				goto HANDLER
 			}
 			pid := packer.ParseInt32()
@@ -2356,6 +2359,13 @@ func (ext *ExtenderAgent) ProcessData(agentData adaptix.AgentData, decryptedData
 			if isOutput > 0 {
 				status = "with output"
 			}
+
+			/* Diagnostic: proves whether the ack was parsed and whether the extender asked
+			   for output capture (isOutput). If a later "job output" line never appears while
+			   this one does with output=0, the -o flag was lost in command parsing. */
+			Ts.TsAgentConsoleOutput(agentData.Id, CALLBACK_OUTPUT,
+				fmt.Sprintf("[diag] ps run ack: task=%s pid=%d output=%d prog=%s",
+					task.TaskId, pid, isOutput, prog), "", false)
 
 			task.Completed = false
 			task.Message = fmt.Sprintf("Program %v started with PID %d (output - %v)", prog, pid, status)
