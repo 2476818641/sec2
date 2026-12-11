@@ -132,29 +132,39 @@ static void aes_encrypt_block(const unsigned char* in, unsigned char* out, const
 }
 
 // GF(2^128) multiplication helpers
+/* GF(2^128) multiplication, NIST SP800-38D Algorithm 1 (big-endian blocks,
+ * right shift, R = 0xE1 in the top byte). The previous version shifted left,
+ * which is the bit-reversed convention: GHASH - and therefore every GCM tag -
+ * came out incompatible with the standard, so nothing the Go side encrypted
+ * could be decrypted (and vice versa). */
 static void gf_mul(unsigned char* x, const unsigned char* y)
 {
+    unsigned char z[16];
     unsigned char v[16];
-    int i;
-    for (i = 0; i < 16; i++) v[i] = 0;
+    int i, j;
+
+    for (i = 0; i < 16; i++) {
+        z[i] = 0;
+        v[i] = y[i];
+    }
 
     for (i = 0; i < 128; i++) {
         int byte_idx = i / 8;
-        int bit_idx = 7 - (i % 8);
-        if (y[byte_idx] & (1 << bit_idx)) {
-            for (int j = 0; j < 16; j++)
-                v[j] ^= x[j];
+        int bit_idx  = 7 - (i % 8);
+        if (x[byte_idx] & (1 << bit_idx)) {
+            for (j = 0; j < 16; j++)
+                z[j] ^= v[j];
         }
-        unsigned char carry = (unsigned char)((signed char)x[15] >> 7);
-        for (int j = 15; j > 0; j--)
-            x[j] = (unsigned char)((x[j] << 1) | (x[j-1] >> 7));
-        x[0] <<= 1;
-        if (carry)
-            x[0] ^= 0xE1;
+        unsigned char lsb = (unsigned char)(v[15] & 1);
+        for (j = 15; j > 0; j--)
+            v[j] = (unsigned char)((v[j] >> 1) | ((v[j - 1] & 1) << 7));
+        v[0] >>= 1;
+        if (lsb)
+            v[0] ^= 0xE1;
     }
 
     for (i = 0; i < 16; i++)
-        x[i] = v[i];
+        x[i] = z[i];
 }
 
 static void ghash(unsigned char* h, const unsigned char* aad, int aadLen,
