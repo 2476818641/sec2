@@ -103,6 +103,13 @@ DWORD WINAPI AgentMain(LPVOID lpParam)
 
 	g_Agent = new Agent();
 
+	/* Fail closed: a profile that cannot be decrypted (wrong key, truncated
+	   build, crypto mismatch) must not fall through into the sleep/connect loop
+	   with garbage values - that produced "agent alive, burns CPU, never
+	   beacons" and hid the real problem. */
+	if (!g_Agent->config || !g_Agent->config->configValid)
+		return 0;
+
 	ULONG initDelay = GenerateRandom32() % (g_Agent->config->sleep_delay * 1000);
 	if (initDelay > 0)
 		mySleep(initDelay);

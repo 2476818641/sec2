@@ -71,6 +71,7 @@ typedef struct {
 class AgentConfig
 {
 public:
+	BOOL  configValid;   /* FALSE when the embedded profile cannot be decrypted */
 	ULONG agent_type;
 	ULONG listener_type;
 	BYTE* encrypt_key;

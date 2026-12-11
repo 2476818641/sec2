@@ -176,3 +176,15 @@ $(DNS_DIST_DIR)/miniz.x64.o: beacon/miniz.cpp
 
 $(DNS_DIST_DIR)/miniz.x86.o: beacon/miniz.cpp
 	@$(CXX_X86) -c $(COMMON_FLAGS) -D BEACON_DNS $(MINIZ_TRIM_FLAGS) -c $< -o $@
+
+# ---------------------------------------------------------------------------
+# AES-128-GCM vector self-test (not part of `all`; run on demand or in CI).
+#   make crypto-selftest
+# Needs a Windows host or wine. Non-zero exit = crypto core is non-standard.
+# ---------------------------------------------------------------------------
+crypto-selftest:
+	@echo "    * Building crypto self-test"
+	@$(CXX_X64) -I $(BEACON_DIR) tests/crypt_selftest.cpp -o tests/crypt_selftest.exe -static-libgcc -O2
+	@if command -v wine >/dev/null 2>&1; then wine tests/crypt_selftest.exe; else ./tests/crypt_selftest.exe; fi
+
+.PHONY: crypto-selftest

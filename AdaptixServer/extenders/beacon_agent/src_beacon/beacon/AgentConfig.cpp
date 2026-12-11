@@ -19,6 +19,23 @@ AgentConfig::AgentConfig()
 {
 	ULONG length       = 0;
 	ULONG size         = getProfileSize();
+
+	this->configValid  = TRUE;   /* flipped to FALSE if the profile cannot be decrypted */
+
+	/* Defaults that stay valid on the failure paths: Agent() reads
+	   download_chunk_size while constructing Downloader. */
+	this->agent_type    = 0;
+	this->listener_type = 0;
+	this->kill_date     = 0;
+	this->working_time  = 0;
+	this->sleep_delay   = 0;
+	this->jitter_delay  = 0;
+#if defined(BEACON_DNS)
+	this->download_chunk_size = 0x8000;  // 32 KB
+#else
+	this->download_chunk_size = 0x19000; // ~100KB
+#endif
+
 	CHAR* ProfileBytes = (CHAR*) MemAllocLocal(size);
 	memcpy(ProfileBytes, getProfile(), size);
 
@@ -26,18 +43,43 @@ AgentConfig::AgentConfig()
 	ULONG profileSize = packer->Unpack32();
 
 	this->encrypt_key = (PBYTE) MemAllocLocal(16);
+	if (!this->encrypt_key || profileSize <= (GCM_NONCE_SIZE + GCM_TAG_SIZE) || profileSize > size - 4) {
+		/* malformed profile: never walk past the embedded blob */
+		this->configValid = FALSE;
+		this->agent_type = 0;
+		this->sleep_delay = 0;
+		this->jitter_delay = 0;
+		this->kill_date = 0;
+		this->working_time = 0;
+		this->listener_type = 0;
+		delete packer;
+		return;
+	}
 	memcpy(this->encrypt_key, packer->data() + 4 + profileSize, 16);
 
 	ULONG plainSize = profileSize - GCM_NONCE_SIZE - GCM_TAG_SIZE;
 	unsigned char* decrypted = (unsigned char*)MemAllocLocal(plainSize);
-	if (AESGCMDecrypt(packer->data()+4 + GCM_NONCE_SIZE, plainSize, this->encrypt_key,
+	if (decrypted && AESGCMDecrypt(packer->data()+4 + GCM_NONCE_SIZE, plainSize, this->encrypt_key,
 	                  packer->data()+4, // nonce
 	                  decrypted,
 	                  packer->data()+4 + profileSize - GCM_TAG_SIZE)) { // tag
 		delete packer;
 		packer = new Packer(decrypted, plainSize);
 	} else {
-		MemFreeLocal((LPVOID*)&decrypted, plainSize);
+		/* Never parse the raw ciphertext: fail closed so the agent exits instead of
+		   spinning with a garbage profile (that is what made "generated exe that
+		   never beacons" so hard to diagnose). */
+		if (decrypted)
+			MemFreeLocal((LPVOID*)&decrypted, plainSize);
+		this->configValid  = FALSE;
+		this->agent_type   = 0;
+		this->listener_type = 0;
+		this->kill_date    = 0;
+		this->working_time = 0;
+		this->sleep_delay  = 0;
+		this->jitter_delay = 0;
+		delete packer;
+		return;
 	}
 	
 	this->agent_type   = packer->Unpack32();

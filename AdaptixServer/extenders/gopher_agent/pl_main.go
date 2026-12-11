@@ -361,8 +361,6 @@ func (p *PluginAgent) GenerateProfiles(profile adaptix.BuildProfile) ([][]byte, 
 		}
 		agentProfiles = append(agentProfiles, []byte(profileString))
 
-		fmt.Println(profileString)
-
 		/// END CODE HERE
 	}
 	return agentProfiles, nil
