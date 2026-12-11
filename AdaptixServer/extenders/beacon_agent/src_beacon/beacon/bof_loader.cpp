@@ -121,11 +121,21 @@ void* FindProcBySymbol(char* symbol)
 
 		funcHash = Djb2A((PUCHAR)funcName);
 		HMODULE hModule = ApiWin->LoadLibraryA(moduleName);
-		
+
+		/* 先按 djb2 哈希在导出表里找（快、无字符串比较）；找不到时再用 GetProcAddress
+		   兜底 —— 转发导出（kernel32 → kernelbase）等情况下哈希路径会失手，
+		   没有这个兜底，BOF 的 $ 导入会随机解析失败并报 BOF_ERROR_SYMBOL。 */
+		LPVOID resolved = NULL;
+		if (hModule) {
+			resolved = GetSymbolAddress(hModule, funcHash);
+			if (!resolved && funcName)
+				resolved = (LPVOID)ApiWin->GetProcAddress(hModule, funcName);
+		}
+
 		memset(symbolCopy, 0, StrLenA(symbol));
 
-		if (hModule) 
-			return GetSymbolAddress(hModule, funcHash);
+		if (resolved)
+			return resolved;
 	}
 
 	return NULL;
@@ -158,7 +168,7 @@ bool AllocateSections(unsigned char* coffFile, COF_HEADER* pHeader, PCHAR* mapSe
 {
 	for (int i = 0; i < pHeader->NumberOfSections; i++) {
 		COF_SECTION* pSection = (COF_SECTION*)(coffFile + sizeof(COF_HEADER) + (sizeof(COF_SECTION) * i));
-		mapSections[i] = (char*)ApiWin->VirtualAlloc(NULL, pSection->SizeOfRawData, MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE);
+		mapSections[i] = (char*)ApiWin->VirtualAlloc(NULL, pSection->SizeOfRawData, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 		if (!mapSections[i] && pSection->SizeOfRawData)
 			return FALSE;
 		
@@ -276,6 +286,9 @@ bool ProcessRelocations(unsigned char* coffFile, COF_HEADER* pHeader, PCHAR* map
 
 					memcpy(&offset, mapSections[sectionIndex] + pRelocTable->VirtualAddress, sizeof(int));
 					if (llabs((long long)procAddress - (long long)(mapSections[sectionIndex] + pRelocTable->VirtualAddress + 4 + typeIndex)) > UINT_MAX) {
+						/* 32 位位移装不下：说明段和导入表被分配到了相距 >4GB 的位置
+						   （历史原因：段用了 MEM_TOP_DOWN）。给出可见的错误，而不是静默失败。 */
+						BeaconPrintf(CALLBACK_ERROR, "bof: rel32 out of range (section and mapFunctions too far apart)\n");
 						return FALSE;
 					}
 					offset += ((size_t)procAddress - ((size_t)mapSections[sectionIndex] + pRelocTable->VirtualAddress + 4 + typeIndex));
