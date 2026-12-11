@@ -1,8 +1,20 @@
+/* BCrypt's AES-GCM surface (BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO,
+   BCRYPT_CHAIN_MODE_GCM) is compiled in only for _WIN32_WINNT >= 0x0600.
+   The agent targets Vista+ anyway; pin it so a cross toolchain defaulting to
+   an older value cannot silently drop the GCM declarations. */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+
 #include "Crypt.h"
 #include "utils.h"
 #include "ApiLoader.h"
 
 #include <bcrypt.h>
+
+#if !defined(BCRYPT_CHAIN_MODE_GCM) || !defined(BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION)
+#error "bcrypt.h without AES-GCM support: use mingw-w64 >= 3.0 or the Windows SDK"
+#endif
 
 // ---------------------------------------------------------------------------
 // AES-128-GCM, implemented on top of Windows CNG (bcrypt.dll).
