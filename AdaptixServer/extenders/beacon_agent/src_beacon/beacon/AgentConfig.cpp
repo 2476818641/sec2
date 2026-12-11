@@ -53,6 +53,8 @@ AgentConfig::AgentConfig()
 		this->working_time = 0;
 		this->listener_type = 0;
 		delete packer;
+		if (size)
+			MemFreeLocal((LPVOID*)&ProfileBytes, size);
 		return;
 	}
 	memcpy(this->encrypt_key, packer->data() + 4 + profileSize, 16);
@@ -79,6 +81,8 @@ AgentConfig::AgentConfig()
 		this->sleep_delay  = 0;
 		this->jitter_delay = 0;
 		delete packer;
+		if (size)
+			MemFreeLocal((LPVOID*)&ProfileBytes, size);
 		return;
 	}
 	
