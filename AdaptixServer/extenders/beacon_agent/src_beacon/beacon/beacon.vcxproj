@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- NOTE: this MSVC project is NOT maintained and does not compile (Syscalls.h trips the compiler).
+     The agent is built with mingw-w64 through src_beacon/Makefile, which is what CI uses:
+       make -C AdaptixServer/extenders/beacon_agent/src_beacon
+     See AdaptixServer/extenders/beacon_agent/README.md -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug EXE|Win32">

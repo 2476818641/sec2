@@ -30,8 +30,6 @@ DWORD GetSyscallNumber(HMODULE hNtdll, PVOID pFunc)
 	return 0;
 }
 
-#define SYSCALL_STUB_SIZE  16
-
 void BuildSyscallStub(BYTE* pStub, DWORD ssn, ULONG variant)
 {
 	if (variant & 1) {

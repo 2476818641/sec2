@@ -78,6 +78,14 @@ jobs:
           path: AdaptixClient-Windows.zip
 
   # ====================== Client (Linux) ======================
+  translations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail if adaptix_zh_CN.ts drifted from the sources
+        run: |
+          python3 tools/lupdate_lite.py AdaptixClient             AdaptixClient/Resources/translations/adaptix_zh_CN.ts --check
+
   build-client-linux:
     runs-on: ubuntu-latest
     steps:

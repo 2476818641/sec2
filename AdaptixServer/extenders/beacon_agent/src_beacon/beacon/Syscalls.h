@@ -3,7 +3,9 @@
 #include "ntdll.h"
 #include "defines.h"
 
-#define SYSCALL_STUB_SIZE 12
+// The generated stub is 16 bytes (see Syscalls.cpp: 3+1+4+1+1+1+1 padding);
+// this header used to say 12, which every other TU saw.
+#define SYSCALL_STUB_SIZE 16
 
 //
 // SYSCALL_STUB bytes (x64) — 12 bytes:
