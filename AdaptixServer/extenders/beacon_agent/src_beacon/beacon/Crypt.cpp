@@ -232,6 +232,7 @@ void AESGCMEncrypt(const unsigned char* plaintext, int plainLen,
     for (int i = 0; i < 12; i++)
         ctr[i] = nonceOut[i];
     ctr[12] = 0; ctr[13] = 0; ctr[14] = 0; ctr[15] = 1;
+    aes_ctr_increment(ctr);   /* GCM requires the first data block to use inc32(J0), i.e. nonce || 2 */
 
     // Encrypt with CTR mode
     int pos = 0;
@@ -301,6 +302,7 @@ int AESGCMDecrypt(const unsigned char* ciphertext, int cipherLen,
     for (int i = 0; i < 12; i++)
         ctr[i] = nonce[i];
     ctr[12] = 0; ctr[13] = 0; ctr[14] = 0; ctr[15] = 1;
+    aes_ctr_increment(ctr);   /* GCM requires the first data block to use inc32(J0), i.e. nonce || 2 */
 
     int pos = 0;
     unsigned char keystream[16];
