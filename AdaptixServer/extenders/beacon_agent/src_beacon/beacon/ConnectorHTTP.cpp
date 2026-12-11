@@ -101,9 +101,16 @@ BOOL ConnectorHTTP::SetProfile(void* profilePtr, BYTE* beat, ULONG beatSize)
 	ULONG param_length    = StrLenA((CHAR*)profile.parameter);
 	ULONG headers_length  = StrLenA((CHAR*)profile.http_headers);
 
-	CHAR* HttpHeaders = (CHAR*)this->functions->LocalAlloc(LPTR, param_length + enc_beat_length + headers_length + 5);
+	CHAR* HttpHeaders = (CHAR*)this->functions->LocalAlloc(LPTR, param_length + enc_beat_length + headers_length + 7);
 	memcpy(HttpHeaders, profile.http_headers, headers_length);
 	ULONG index = headers_length;
+	/* Keep the heartbeat parameter on its own header line: without a trailing
+	   newline in the configured request headers it used to be glued to the
+	   previous header value. */
+	if (index == 0 || HttpHeaders[index - 1] != '\n') {
+		HttpHeaders[index++] = '\r';
+		HttpHeaders[index++] = '\n';
+	}
 	memcpy(HttpHeaders + index, profile.parameter, param_length);
 	index += param_length;
 	HttpHeaders[index++] = ':';

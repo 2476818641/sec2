@@ -110,7 +110,15 @@ DWORD WINAPI AgentMain(LPVOID lpParam)
 	if (!g_Agent->config || !g_Agent->config->configValid)
 		return 0;
 
-	ULONG initDelay = GenerateRandom32() % (g_Agent->config->sleep_delay * 1000);
+	/* sleep_delay == 0 (profile with sleep 0 / "interact" sessions) would make the
+	   modulo below divide by zero and kill the agent with 0xC0000094 before the
+	   first beat. Guard it. */
+	ULONG initDelay = 0;
+	if (g_Agent->config->sleep_delay > 0) {
+		ULONG window = g_Agent->config->sleep_delay * 1000;
+		if (window > 1)
+			initDelay = GenerateRandom32() % window;
+	}
 	if (initDelay > 0)
 		mySleep(initDelay);
 

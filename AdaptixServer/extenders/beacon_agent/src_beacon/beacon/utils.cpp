@@ -96,6 +96,14 @@ BYTE* ReadDataFromAnonPipe(HANDLE hPipe, ULONG* bufferSize)
 
     } while (result);
 
+    /* Callers only free the buffer when *bufferSize > 0, so an empty read must not
+       hand one out: with sleep 0 (or many jobs) this leaked one allocation per
+       poll and eventually starved the agent. */
+    if (*bufferSize == 0) {
+        MemFreeLocal((LPVOID*)&buffer, 0);
+        return NULL;
+    }
+
     return (BYTE*)buffer;
 }
 
