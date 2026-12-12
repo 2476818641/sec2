@@ -154,3 +154,19 @@ func peNormalize(data []byte, seed int64) []byte {
 
 	return out
 }
+
+// peSectionCount 返回 PE 的段数量（非 PE 返回 0）。
+// 用途：build log 里带一个"指纹"，一眼区分 clang 版（5-6 段）与 gcc 版（10+ 段）。
+func peSectionCount(data []byte) int {
+	if len(data) < 0x40 || data[0] != 'M' || data[1] != 'Z' {
+		return 0
+	}
+	peOff := int(peU32(data, 0x3C))
+	if peOff <= 0 || peOff+8 > len(data) {
+		return 0
+	}
+	if data[peOff] != 'P' || data[peOff+1] != 'E' {
+		return 0
+	}
+	return int(peU16(data, peOff+6))
+}

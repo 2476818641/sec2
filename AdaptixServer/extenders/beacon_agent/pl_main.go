@@ -849,6 +849,16 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
 		fmt.Sprintf("Compiler: %s (clang=%v)", Compiler, useClang))
 
+	/* gcc 版能上线，但 MSE / 卡巴 / IKARUS 的 AdaptixC2 家族特征会命中（沙盒实测 5/28 vs 1/28）。
+	   默认只告警；设 HELMD_STRICT_CLANG=1 则直接失败，避免"以为拿到 clang 版其实是 gcc 版"。 */
+	if !useClang {
+		warnMsg := "[!] 本次是 mingw g++ 构建：家族特征会命中（期望 clang 版请看上面的 Compiler 行与 Payload sections）"
+		_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_ERROR, warnMsg)
+		if os.Getenv("HELMD_STRICT_CLANG") != "" {
+			return nil, "", errors.New("HELMD_STRICT_CLANG=1 但本次是 gcc 构建（clang 交叉工具链不可用或设了 HELMD_FORCE_GCC）")
+		}
+	}
+
 	svcName := ""
 	for _, char := range generateConfig.SvcName {
 		svcName += fmt.Sprintf("\\x%02x", char)
@@ -1030,7 +1040,9 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "PE normalized: RICH + sections + timestamp + checksum")
 		}
 	}
-	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, fmt.Sprintf("Payload size: %d bytes", len(Payload)))
+	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
+		fmt.Sprintf("Payload: %d bytes, sections=%d (clang≈5-6 段/141KB；gcc≈10+ 段/120KB), compiler=%s",
+			len(Payload), peSectionCount(Payload), Compiler))
 
 	/// END CODE HERE
 
