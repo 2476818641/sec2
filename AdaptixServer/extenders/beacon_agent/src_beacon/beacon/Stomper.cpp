@@ -153,10 +153,29 @@ SIZE_T StompRemaining(void)
 	return (g_StompBase && g_StompSize > g_StompUsed) ? (g_StompSize - g_StompUsed) : 0;
 }
 
+BOOL StompExec(PVOID picCode, SIZE_T picSize)
+{
+	if (!picCode || !picSize)
+		return FALSE;
+
+	PVOID dst = StompAlloc(picSize);
+	if (!dst)
+		return FALSE;
+
+	memcpy(dst, picCode, picSize);
+
+	/* 踩踏段在 StompInit 时已一次性设成 PAGE_EXECUTE_READWRITE，
+	   这里直接调用，不再做任何保护属性变更（少一次可检测事件）。 */
+	typedef void (*pfnPic)(void);
+	((pfnPic)dst)();
+	return TRUE;
+}
+
 #else   /* !USE_MODULE_STOMPING：空实现，保证链接不依赖开关 */
 
 PVOID  StompInit(void)          { return NULL; }
 PVOID  StompAlloc(SIZE_T size)  { (void)size; return NULL; }
+BOOL   StompExec(PVOID picCode, SIZE_T picSize) { (void)picCode; (void)picSize; return FALSE; }
 SIZE_T StompRemaining(void)     { return 0; }
 
 #endif

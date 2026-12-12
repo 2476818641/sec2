@@ -172,7 +172,9 @@ DWORD WINAPI AgentMain(LPVOID lpParam)
 	   当前实现在 ArmBreakpoints 里用 RtlCaptureContext + NtContinue 装 DR，
 	   会在同一栈帧里恢复执行导致自旋（实测表现为：进程存活但不再上线）。
 	   修正方向：改由独立线程/VEH 上下文装 DR，再打开 -DENABLE_PATCHLESS_AMSI。 */
-#ifdef ENABLE_PATCHLESS_AMSI
+#ifndef LEGACY_AMSI_BYTEPATCH
+	/* 默认走 patchless（零字节修改）；IAT Hiding 构建里 PatchlessAmsiEtw 返回 FALSE，
+	   会自然退回字节补丁。 */
 	if (!PatchlessAmsiEtw())
 		PatchEtwAmsi();
 #else

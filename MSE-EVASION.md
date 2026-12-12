@@ -242,3 +242,57 @@ REL32 也会越界——现在 `mapFunctions` 已在 `-DSTOMP_BOF` 时同域分�
 
 默认（无任何额外开关）：`seed 随机` + 反模拟器 + WaitReason + IAT 伪装 + 字节补丁 AMSI/ETW
 → 上线、任务、BOF 全部正常。`-Stomp` 构建：额外加载牺牲模块、BOF 仍正常。
+---
+
+## 9. 收尾结果：patchless 转正（默认开），踩踏池改作 PIC 载荷通道
+
+### 9.1 patchless AMSI/ETW —— 已修好并转正
+
+上一轮的阻塞点（`RtlCaptureContext` + `NtContinue` 同栈帧自旋）已按方案 ①修掉：
+**用辅助线程 + 线程句柄改主线程 CONTEXT**。
+
+```c
+HANDLE hSelf = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, GetCurrentThreadId());
+HANDLE hWorker = CreateThread(NULL, 0, ArmWorker, hSelf, 0, NULL);  // ArmWorker: GetThreadContext → 写 Dr0/Dr1/Dr7 → SetThreadContext
+WaitForSingleObject(hWorker, 2000);
+```
+
+主线程此时阻塞在 `WaitForSingleObject`，醒来时 DR 已生效——不再自旋。
+
+**默认改为 patchless**（`MainAgent.cpp`）：`#ifndef LEGACY_AMSI_BYTEPATCH` 时先试 patchless，
+失败自动退回字节补丁；`-DLEGACY_AMSI_BYTEPATCH` 可强制旧路径，`-DNO_AMSI_ETW_PATCH` 全关。
+IAT Hiding 构建里 `Evasion.cpp` 整体退化为桩（没有那些 Win32 导入），自动走字节补丁。
+
+实测（假 C2 + 真 agent）：
+
+| 形态 | 结果 |
+|---|---|
+| 默认 EXE（patchless 生效） | 上线 ✓ + BOF 回包 `hello from bof, int=7` ✓ |
+| 单 EXE + IAT Hiding（patchless 退桩） | 上线 ✓ + BOF ✓ |
+
+### 9.2 Module stomping —— 踩踏池保留，改作位置无关载荷通道
+
+结论不变（COFF 有指向 kernel32 的 REL32，跨 >4GB 会越界，见 §8.1），因此：
+
+- `StompInit()` 仍会挑一个合法模块（实测 `mfreadwrite.dll`，`.text` 0xe33cc）拿到可执行池；
+- 新增 **`StompExec(PVOID picCode, SIZE_T size)`**：把一段**位置无关**代码拷进踩踏池并直接调用
+  （池在 `StompInit` 时一次性 RWX，调用前不再做任何保护属性变更）；
+- BOF 段依旧走私有 `VirtualAlloc`（把 BOF 放进踩踏区是 `-DSTOMP_BOF`，自带上述限制）。
+
+下一步要做的载荷：自带 PEB 遍历 + 间接系统调用的 PIC stager，用 `StompExec` 执行；
+再给它补合成 `.pdata`（`RtlAddFunctionTable`）过内核 ETW 的 callstack 校验。
+
+### 9.3 构建矩阵（本地脚本，全部实测过）
+
+```powershell
+# 默认单 EXE：随机种子 + 反模拟器 + WaitReason + IAT 伪装 + patchless AMSI/ETW
+.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe
+# 单 EXE + IAT Hiding（空导入；patchless 自动退桩）
+.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe -IatHiding
+# 白加黑 DLL + IAT Hiding
+.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format DLL -IatHiding
+# 附加开关：-Stomp（踩踏池）/ -PatchlessLegacy（旧字节补丁）/ -Seed <N>（复现）
+```
+
+开关总览见 §7.3（`-DNO_AMSI_ETW_PATCH` / `-DLEGACY_AMSI_BYTEPATCH` / `-DUSE_MODULE_STOMPING` /
+`-DSTOMP_BOF` / `-DNO_ANTI_EMU` / `-DNO_WAITREASON_MASK`）。

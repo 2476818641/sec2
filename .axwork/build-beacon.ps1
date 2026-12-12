@@ -8,7 +8,8 @@ param(
     [switch]$IatHiding,
     [string]$Format = 'Exe',
     [int]$Seed = 0,
-    [switch]$Stomp
+    [switch]$Stomp,
+    [switch]$PatchlessLegacy
 )
 $ErrorActionPreference = 'Stop'
 $env:Path = 'E:\msys64\mingw64\bin;' + $env:Path
@@ -23,7 +24,7 @@ $obj  = Join-Path $work 'objects'
 New-Item -ItemType Directory -Force -Path $obj | Out-Null
 
 $COMMON = @(
-    $(if ($Stomp) { '-DUSE_MODULE_STOMPING' } else { '-DNOSTOMP' }), '-I', $src, '-fpermissive', '-w', '-masm=intel', '-fPIC',
+    $(if ($Stomp) { '-DUSE_MODULE_STOMPING' } else { '-DNOSTOMP' }), $(if ($PatchlessLegacy) { '-DLEGACY_AMSI_BYTEPATCH' } else { '-DNO_PATCHLESS' }), $(if ($IatHiding) { '-DIAT_HIDING' } else { '-DNO_IATHIDE' }), '-I', $src, '-fpermissive', '-w', '-masm=intel', '-fPIC',
             '-fno-stack-protector', '-fno-strict-overflow', '-fno-delete-null-pointer-checks',
             '-fno-strict-aliasing', '-fno-builtin', '-fno-exceptions',
             '-fno-unwind-tables', '-fno-asynchronous-unwind-tables')
