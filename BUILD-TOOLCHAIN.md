@@ -111,3 +111,59 @@ python tools/sig_audit.py agent.x64.exe
 | 发行版是 msvcrt 老布局 | 不自动加 `-lucrt`，用 `-lmsvcrt` |
 | x86 目标 | 三元组换成 `i686-w64-mingw32`，路径同步换 |
 | IAT Hiding / 白加黑 DLL / Service Exe | 链接参数与格式无关，clang 分支一律生效 |
+
+## 7. 为什么换成 clang 效果这么大（以及 DLL 依赖意味着什么）
+
+### 7.1 为什么 clang 能一次打掉 6 家的家族检出
+
+家族检出（MSE `!MTB`、卡巴 `HEUR:...AdaptixC2.a`、IKARUS、ESET、GDATA、OneStatic）用的不是
+"某个字节序列"，而是**代码骨架的相似度**。而公开的 AdaptixC2 样本、以及所有厂商建库时拿到的
+参考样本，**全部是 mingw g++ 编译的**。所以它们的模型/规则里刻的是 GCC 的代码形状：
+
+| 维度 | GCC 产物 | clang 产物 |
+|---|---|---|
+| 指令选择 | 大量 `mov`+`lea` 组合，`rep stos` 惯用 | 更多 `xor`/`cmov`、`movzx` 链 |
+| 寄存器分配 | 更保守，栈上传参多 | 更激进，寄存器复用多 |
+| 函数布局 | 源文件顺序、对齐固定 | 内联/重排差异大，冷热分离 |
+| 异常/栈展开表 | `.eh_frame` 风格 → `.pdata` 内容不同 | 由 clang 生成，条目数与边界都变 |
+| 字符串/常量池 | 合并方式不同 | 合并与对齐不同 |
+| CRT 胶合代码 | mingw 的 `__main`/`_pei386_runtime_relocator` 等 | 走自己的 CRT 路径 |
+
+相似度规则一旦离开它见过的分布（GCC 形状），命中率会**断崖式下降**——这就是同一个 agent、
+同一套行为、只换编译器，28 个引擎从 5 家命中变成 0 家的原因。
+注意：**行为层（运行时）没变**；换的是"静态身份"。
+
+### 7.2 依赖的 DLL —— 这才是"沙盒说缺 DLL"的原因
+
+用 `python tools/pe_deps.py agent.x64.exe` 一条命令看清。实测三个样本的差别：
+
+| 样本 | DLL 数 | CRT | Win7 SP1 |
+|---|---|---|---|
+| gcc 链接（旧） | 5 | `msvcrt.dll` | ✅ 直接可跑 |
+| clang 链接 + `-lucrt`（v1.2-84 前后） | 12-13 | `api-ms-win-crt-*`（**UCRT**） | ⚠️ 需 KB2999226 |
+| v1.2-85（clang 编对象、g++ 链接） | 5-6 | `msvcrt.dll` | ✅ 直接可跑 |
+
+- **UCRT**（`api-ms-win-crt-*.dll`）从 Win10 才自带；Win7 要装 KB2999226（Universal C Runtime）。
+  Win7 上没有它 → 加载器直接报"缺少 DLL" → 沙盒无法分析（**这时 0 检出是不可信的**）。
+- `msvcrt.dll` 在 Win7 SP1 自带 ✓，所以 **clang 编对象 + mingw g++ 链接** 是同时满足
+  "clang 代码骨架" 和 "Win7 兼容" 的唯一组合（v1.2-85 起就是这样）。
+
+必查两条：
+
+```bash
+python tools/pe_deps.py agent.x64.exe         # DLL 清单 + UCRT 判定 + PE 版本字段
+python tools/pe_deps.py agent.x64.exe --json  # 机器可读
+```
+
+期望输出（Win7 都能跑的真 clang 版）：
+
+```
+  ── 系统核心（Win7 SP1 原生就有） ──
+    ADVAPI32.dll   KERNEL32.dll   SHELL32.dll   USER32.dll   msvcrt.dll
+  [ OK ] 没有 UCRT 依赖（走的是 msvcrt，Win7 SP1 直接可用）
+  PE 版本字段: MinOS=6.0  SubsystemVersion=6.0  subsystem=2
+  [结论] Win7 SP1 及以上可直接运行
+```
+
+若出现 `api-ms-win-crt-*`：说明链接走了 UCRT（要么旧版服务端、要么对象是 UCRT 头编的），
+换成 v1.2-85+ 的包重新生成即可。
