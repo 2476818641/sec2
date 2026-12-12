@@ -805,39 +805,49 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "Linking payload...")
 
 	/* clang 交叉编译的收尾参数（对**所有**输出格式生效，和 IAT Hiding / 架构无关）：
-	   - libc++/libunwind/winpthread 必须静态链，否则目标机报 0xC0000135；
-	   - 交叉 clang --target=mingw 不像 gcc 驱动那样自动带 mingw 导入库，
-	     bloat.cpp（IAT 伪装）与其余静态导入会报 undefined reference to MessageBoxA 之类。 */
+		   - libc++/libunwind/winpthread 必须静态链，否则目标机报 0xC0000135；
+		   - 交叉 clang --target=mingw 不像 gcc 驱动那样自动带 mingw 导入库 / CRT；
+		   - Debian 12 的 libmingw32.a 是 UCRT 构建，缺 -lucrt 会报 __acrt_iob_func 等；
+	     - CRT 各库互相依赖，用 --start-group 包住，顺序不敏感。 */
 	if useClang {
 		lFlags += " -static -static-libstdc++"
-		postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
 
-		/* Linux 上 Debian 的 clang 交叉到 mingw 时：
-		   ① 默认用宿主 ld，且不带 mingw 的库搜索路径 -> "cannot find -lkernel32"；
-		   ② 用 -fuse-ld=lld 又会挑到 /usr/bin/ld.lld（ELF lld），读 COFF 时报
-		      "unknown file type"；
-		   ③ 只给 /usr/<triple>/lib 还不够：libstdc++/libgcc/libgcc_s 在 gcc 自己的
-		      版本目录 /usr/lib/gcc/<triple>/<ver>-posix 里 -> "cannot find -lstdc++"。
-		   正解：-B 指到 mingw bin、-fuse-ld 指到 mingw 的 ld、两处 -L 都加上。
-		   Windows(msys2) 自带正确工具链，不需要这些。 */
 		if runtime.GOOS == "linux" {
 			triple := "x86_64-w64-mingw32"
 			if generateConfig.Arch == "x86" {
 				triple = "i686-w64-mingw32"
 			}
+			libDir := "/usr/" + triple + "/lib"
+
+			/* ① clang 默认用宿主 ld 且无 mingw 库路径 -> "cannot find -lkernel32"
+			   ② -fuse-ld=lld 会挑到 ELF 的 ld.lld -> "unknown file type"(COFF)
+			   ③ libstdc++/libgcc 在 gcc 的版本目录里 -> "cannot find -lstdc++"
+			   正解：-B 指 mingw bin、-fuse-ld 指 mingw 的 ld、三处 -L 齐全 */
 			lFlags += " -B/usr/" + triple + "/bin"
 			lFlags += " -fuse-ld=/usr/bin/" + triple + "-ld"
-			postLibs += " -L/usr/" + triple + "/lib"
+			postLibs += " -L" + libDir
 
-			/* gcc 运行时库目录带版本号，按目录动态找（取最后一个，通常是最高版本） */
 			if gccDirs, err := filepath.Glob("/usr/lib/gcc/" + triple + "/*"); err == nil && len(gccDirs) > 0 {
-				libDir := gccDirs[len(gccDirs)-1]
-				if st, err := os.Stat(libDir); err == nil && st.IsDir() {
-					postLibs += " -L" + libDir
+				if st, err := os.Stat(gccDirs[len(gccDirs)-1]); err == nil && st.IsDir() {
+					postLibs += " -L" + gccDirs[len(gccDirs)-1]
 				}
 			}
+
+			/* ④ C 运行时：Debian 是 UCRT 构建，需要 -lucrt；有就都加上 */
+			crt := "-lmingw32 -lmingwex -lmoldname"
+			if _, err := os.Stat(libDir + "/libucrt.a"); err == nil {
+				crt += " -lucrt"
+			}
+			if _, err := os.Stat(libDir + "/libmsvcrt.a"); err == nil {
+				crt += " -lmsvcrt"
+			}
+			postLibs += " -Wl,--start-group " + crt + " -ladvapi32 -lshell32 -luser32 -lkernel32 -Wl,--end-group"
+
 			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
-				fmt.Sprintf("clang cross link: triple=%s", triple))
+				fmt.Sprintf("clang cross link: triple=%s libs=%s", triple, crt))
+		} else {
+			/* Windows(msys2)：工具链自带正确路径，按原来的简单写法 */
+			postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
 		}
 	}
 
