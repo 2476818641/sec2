@@ -987,10 +987,18 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, fmt.Sprintf("Output format: %s, Filename: %s", generateConfig.Format, Filename))
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "Linking payload...")
 
-	/* 链接参数：全部交给 mingw g++ 驱动（CRT / libstdc++ / winpthread 的解析顺序它最清楚）。
-	   只有当 Linker 仍是 clang 时才需要手工补 --target 与 mingw 库路径；当前恒为 g++，故无需。 */
+	/* 链接参数：
+	   ① clang 编出来的对象会引用 libstdc++ 符号；不静态链接，最终 EXE 就会导入
+	      libstdc++-6.dll —— 这个 DLL 在 Windows 上根本不存在，沙盒会直接报
+	      "依赖 DLL 缺失，无法分析"。所以 useClang 时必须 -static -static-libstdc++
+	      （产物约 250KB，但只依赖 KERNEL32 + msvcrt，Win7 SP1 起都自带）。
+	   ② 链接本体由 mingw g++ 驱动完成（CRT / winpthread 的解析顺序它自带正确 spec）；
+	      只有 Linker 仍是 clang 时才需要手工补 --target 与 mingw 库路径。 */
+	if useClang {
+		lFlags += " -static -static-libstdc++"
+	}
 	if strings.HasPrefix(filepath.Base(Linker), "clang") {
-		lFlags += " -static -static-libstdc++" + clangTarget
+		lFlags += clangTarget
 		crossL, crossP, crossInfo := clangCrossFlags(generateConfig.Arch)
 		lFlags += crossL
 		postLibs += crossP
