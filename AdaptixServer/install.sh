@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# ============================================================================
+# AdaptixServer 一键部署：环境探测 → 自签证书 → 交互式配置 → 启动
+#
+#   1) 环境探测：检查 clang / mingw 交叉链 / openssl / python3 / 端口占用，
+#      并端到端编一个最小 PE 验证"能不能出 Windows 载荷"。
+#   2) 自签证书：RSA 2048，生成 server.rsa.key / server.rsa.crt（已存在则跳过）。
+#   3) 交互配置：询问 teamserver 监听端口与密码；直接回车 = 保持 profile.yaml 原值。
+#      only_password 固定为 true（本工具只用一个团队密码，不需要 operator 表）。
+#
+# 用法：
+#   ./install.sh                 # 全流程，最后启动
+#   ./install.sh --no-start      # 配置完不启动
+#   ./install.sh --probe-only    # 只做第 1 步
+#   ./install.sh --yes           # 非交互：全部用配置文件的现值
+# ============================================================================
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROFILE="$HERE/profile.yaml"
+SERVER_BIN="$HERE/adaptixserver"
+NO_START=0
+PROBE_ONLY=0
+ASSUME_YES=0
+
+for a in "$@"; do
+    case "$a" in
+        --no-start)   NO_START=1 ;;
+        --probe-only) PROBE_ONLY=1 ;;
+        --yes|-y)     ASSUME_YES=1 ;;
+        -h|--help)    sed -n '2,18p' "$0"; exit 0 ;;
+        *) echo "未知参数: $a"; exit 2 ;;
+    esac
+done
+
+if [ -t 1 ]; then
+    C_OK=$'\033[32m'; C_WARN=$'\033[33m'; C_ERR=$'\033[31m'; C_DIM=$'\033[2m'; C_B=$'\033[1m'; C_Z=$'\033[0m'
+else
+    C_OK=; C_WARN=; C_ERR=; C_DIM=; C_B=; C_Z=
+fi
+step() { printf '\n%s== %s ==%s\n' "$C_B" "$1" "$C_Z"; }
+ok()   { printf '  %s[ OK ]%s %s\n' "$C_OK" "$C_Z" "$1"; }
+warn() { printf '  %s[WARN]%s %s\n' "$C_WARN" "$C_Z" "$1"; }
+bad()  { printf '  %s[FAIL]%s %s\n' "$C_ERR" "$C_Z" "$1"; }
+dim()  { printf '  %s%s%s\n' "$C_DIM" "$1" "$C_Z"; }
+
+# ============================================================================
+# 第 1 步：环境探测
+# ============================================================================
+probe_env() {
+    step "1/3 环境探测"
+    local fail=0
+
+    # --- 必需：python3（agent 生成时用来重生成 API 哈希种子） ---
+    if command -v python3 >/dev/null 2>&1; then
+        ok "python3 $(python3 --version 2>&1 | awk '{print $2}')"
+    else
+        bad "缺少 python3 —— agent 无法生成（apt install python3）"; fail=1
+    fi
+
+    # --- 必需：服务端二进制 ---
+    if [ -f "$SERVER_BIN" ]; then
+        if [ ! -x "$SERVER_BIN" ]; then
+            chmod +x "$SERVER_BIN" 2>/dev/null && dim "    已补上可执行位（chmod +x adaptixserver）"
+        fi
+        ok "adaptixserver"
+    else
+        bad "当前目录没有 adaptixserver（是不是在别的目录里解包了？）"; fail=1
+    fi
+
+    # --- 必需：profile.yaml ---
+    if [ -f "$PROFILE" ]; then
+        ok "profile.yaml"
+    else
+        bad "缺少 profile.yaml"; fail=1
+    fi
+
+    # --- 必需：openssl（第 2 步要用） ---
+    if command -v openssl >/dev/null 2>&1; then
+        ok "openssl $(openssl version 2>/dev/null | awk '{print $2}')"
+    else
+        bad "缺少 openssl（apt install openssl）"; fail=1
+    fi
+
+    # --- 关键：clang 交叉工具链（决定 agent 会不会带家族特征） ---
+    local triple="x86_64-w64-mingw32"
+    local arch_clang bin_dir ld_path lib_dir gcc_dir clang_bin
+    arch_clang=$(command -v clang++ 2>/dev/null || true)
+    bin_dir=""
+    for d in "/usr/$triple/bin" "/usr/lib/mingw-w64-tools/$triple/bin" "/usr/bin"; do
+        [ -d "$d" ] && { bin_dir="$d"; break; }
+    done
+    ld_path=""
+    for f in "/usr/bin/$triple-ld" "/usr/$triple/bin/ld" "/usr/lib/mingw-w64-tools/$triple/bin/ld" "/usr/local/bin/$triple-ld"; do
+        [ -f "$f" ] && { ld_path="$f"; break; }
+    done
+    lib_dir=""
+    for d in "/usr/$triple/lib" "/usr/$triple/lib64" "/usr/lib/mingw/sys-root/mingw/lib" "/usr/lib/gcc/$triple"; do
+        [ -d "$d" ] && { lib_dir="$d"; break; }
+    done
+    gcc_dir=$(ls -d /usr/lib/gcc/$triple/*/ 2>/dev/null | tail -1)
+
+    local clang_ok=1
+    [ -n "$arch_clang" ] || { warn "没有 clang++ → agent 会用 mingw g++ 编译（能上线，但 MSE/ESET/卡巴等家族特征会回来）"; clang_ok=0; }
+    [ -n "$bin_dir" ]    || { warn "缺少 $triple/bin（-B 路径）"; clang_ok=0; }
+    [ -n "$ld_path" ]    || { warn "缺少 $triple-ld（binutils-mingw-w64）"; clang_ok=0; }
+    [ -n "$lib_dir" ]    || { warn "缺少 mingw 导入库目录"; clang_ok=0; }
+    [ -n "$gcc_dir" ]    || { warn "缺少 mingw gcc 运行时目录（g++-mingw-w64-*-posix）"; clang_ok=0; }
+
+    if [ "$clang_ok" = "1" ]; then
+        # 端到端：编一个最小 PE，确认这套组合真能出 Windows 载荷
+        local tmp; tmp=$(mktemp -d)
+        printf 'int main(){return 0;}\n' > "$tmp/t.cpp"
+        local crt="-lmingw32 -lmingwex"
+        [ -f "$lib_dir/libmoldname.a" ] && crt="$crt -lmoldname"
+        [ -f "$lib_dir/libucrt.a" ]     && crt="$crt -lucrt"
+        [ -f "$lib_dir/libmsvcrt.a" ]   && crt="$crt -lmsvcrt"
+        if clang++ --target=$triple-windows-gnu -B"$bin_dir" -fuse-ld="$ld_path" \
+              -L"$lib_dir" -L"$gcc_dir" "$tmp/t.cpp" -o "$tmp/t.exe" \
+              -Wl,--start-group $crt -ladvapi32 -lshell32 -luser32 -lkernel32 -Wl,--end-group \
+              2>"$tmp/err"; then
+            ok "clang 交叉链可用 → $(file -b "$tmp/t.exe" 2>/dev/null | cut -c1-60)"
+            dim "    bin=$bin_dir  ld=$ld_path  lib=$lib_dir  gcc=$gcc_dir"
+            dim "    CRT: $crt"
+        else
+            bad "clang 交叉链端到端失败（服务端会自动回落 gcc）"
+            sed 's/^/         /' "$tmp/err" | head -8
+            clang_ok=0
+        fi
+        rm -rf "$tmp"
+    fi
+
+    # --- 提示：端口占用（只警告，不阻塞） ---
+    if command -v ss >/dev/null 2>&1 && [ -f "$PROFILE" ]; then
+        local sport
+        sport=$(awk '/^Teamserver:/{f=1} f&&/^  port:/{print $2; exit}' "$PROFILE")
+        if [ -n "${sport:-}" ] && ss -ltn 2>/dev/null | grep -q ":$sport "; then
+            warn "端口 $sport 已被占用（可能是上一次的服务端还在跑）"
+        fi
+    fi
+
+    if [ "$fail" = "1" ]; then
+        printf '\n%s环境探测有致命缺项，先装好再继续。%s\n' "$C_ERR" "$C_Z"
+        return 1
+    fi
+    if [ "$clang_ok" = "0" ]; then
+        printf '\n%s工具链可生成 agent，但不会走 clang —— 产物会带家族特征。%s\n' "$C_WARN" "$C_Z"
+        dim "Debian/Ubuntu: apt install clang binutils-mingw-w64 gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix"
+    fi
+    return 0
+}
+
+# ============================================================================
+# 第 2 步：自签证书（替代原 ssl_gen.sh）
+# ============================================================================
+make_cert() {
+    step "2/3 自签证书"
+    local crt="$HERE/server.rsa.crt" key="$HERE/server.rsa.key"
+
+    if [ -s "$crt" ] && [ -s "$key" ]; then
+        ok "已存在 server.rsa.crt / server.rsa.key，跳过"
+        dim "    到期: $(openssl x509 -enddate -noout -in "$crt" 2>/dev/null | cut -d= -f2)"
+        return 0
+    fi
+
+    if ! command -v openssl >/dev/null 2>&1; then
+        bad "没有 openssl，无法生成证书"; return 1
+    fi
+
+    # 允许自定义 CN（直接回车用 localhost；客户端接受指纹即可，CN 不影响连接）
+    local cn="localhost"
+    if [ "$ASSUME_YES" = "0" ] && [ -t 0 ]; then
+        printf '  证书 CN [localhost，回车使用默认]: '
+        read -r ans || true
+        [ -n "${ans:-}" ] && cn="$ans"
+    fi
+
+    if openssl req -x509 -nodes -newkey rsa:2048 -sha256 \
+            -keyout "$key" -out "$crt" -days 3650 \
+            -subj "/CN=$cn/O=Server" >/dev/null 2>&1; then
+        chmod 600 "$key"
+        ok "生成成功：CN=$cn，有效期 3650 天"
+        dim "    $crt"
+        dim "    $key（权限 600）"
+        # 顺便打印指纹，方便和客户端看到的对比
+        dim "    指纹: $(openssl x509 -noout -fingerprint -sha256 -in "$crt" 2>/dev/null | cut -d= -f2)"
+    else
+        bad "openssl 生成失败"; return 1
+    fi
+    return 0
+}
+
+# ============================================================================
+# 第 3 步：交互配置（监听端口 + 密码）
+# ============================================================================
+ask_config() {
+    step "3/3 配置"
+
+    if [ ! -f "$PROFILE" ]; then
+        bad "找不到 $PROFILE"; return 1
+    fi
+
+    local cur_port cur_pass
+    cur_port=$(awk '/^Teamserver:/{f=1} f&&/^  port:/{print $2; exit}' "$PROFILE")
+    cur_pass=$(awk '/^Teamserver:/{f=1} f&&/^  password:/{print; exit}' "$PROFILE" | sed -E 's/^  password: *"?([^"]*)"?.*/\1/')
+
+    local new_port="$cur_port" new_pass=""
+
+    if [ "$ASSUME_YES" = "0" ] && [ -t 0 ]; then
+        printf '  Teamserver 监听端口 [当前 %s，回车保持不变]: ' "$cur_port"
+        read -r ans || true
+        if [ -n "${ans:-}" ]; then
+            if printf '%s' "$ans" | grep -Eq '^[0-9]+$' && [ "$ans" -ge 1 ] && [ "$ans" -le 65535 ]; then
+                new_port="$ans"
+            else
+                warn "端口非法（1-65535 的整数），保持 $cur_port"
+            fi
+        fi
+
+        printf '  团队密码 [当前已设置，回车保持不变]: '
+        read -rs ans || true
+        printf '\n'
+        if [ -n "${ans:-}" ]; then
+            new_pass="$ans"
+        fi
+    fi
+
+    # 备份后写回（用 python3 做正则替换，密码里有特殊字符也不会坏）
+    cp -p "$PROFILE" "$PROFILE.bak.$(date +%Y%m%d-%H%M%S)"
+    python3 - "$PROFILE" "$new_port" "$new_pass" <<'PY'
+import re, sys
+path, port, pw = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+if port:
+    s = re.sub(r'(?m)^  port: \d+', '  port: %s' % port, s, count=1)
+if pw:
+    esc = pw.replace('\\', '\\\\').replace('"', '\\"')
+    s = re.sub(r'(?m)^  password: .*', '  password: "%s"' % esc, s, count=1)
+# 本工具只需要一个团队密码
+s = re.sub(r'(?m)^  only_password: .*', '  only_password: true', s, count=1)
+# 证书文件名兜底（防止用户改过）
+if 'server.rsa.crt' not in s:
+    s = re.sub(r'(?m)^  cert: .*', '  cert: "server.rsa.crt"', s, count=1)
+if 'server.rsa.key' not in s:
+    s = re.sub(r'(?m)^  key: .*', '  key: "server.rsa.key"', s, count=1)
+open(path, 'w', encoding='utf-8').write(s)
+PY
+
+    ok "已写入 profile.yaml（备份: $(basename "$PROFILE".bak.* 2>/dev/null | tail -1)）"
+    dim "    port: $new_port"
+    dim "    only_password: true"
+    if [ -n "$new_pass" ]; then dim "    password: 已更新"; else dim "    password: 未改动"; fi
+    return 0
+}
+
+# ============================================================================
+# 启动
+# ============================================================================
+run_server() {
+    step "启动"
+    local port
+    port=$(awk '/^Teamserver:/{f=1} f&&/^  port:/{print $2; exit}' "$PROFILE")
+    printf '  HTTPS:  https://0.0.0.0:%s/endpoint\n' "${port:-?}"
+    dim "    客户端连接时接受证书指纹即可（自签）"
+    dim "    以后想换成 gcc 编译 agent：export HELMD_FORCE_GCC=1 再启动"
+    printf '\n'
+    cd "$HERE" || exit 1
+    exec ./adaptixserver -profile profile.yaml
+}
+
+# ============================================================================
+main() {
+    printf '%sAdaptixServer 部署向导%s\n' "$C_B" "$C_Z"
+    dim "目录: $HERE"
+
+    probe_env || exit 1
+    if [ "$PROBE_ONLY" = "1" ]; then
+        printf '\n%s只做探测，退出。%s\n' "$C_DIM" "$C_Z"; exit 0
+    fi
+
+    make_cert || exit 1
+    ask_config || exit 1
+
+    if [ "$NO_START" = "1" ]; then
+        printf '\n%s配置完成。启动：%s./adaptixserver -profile profile.yaml\n' "$C_DIM" "$C_Z"
+        exit 0
+    fi
+    run_server
+}
+main

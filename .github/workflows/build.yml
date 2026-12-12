@@ -192,7 +192,9 @@ jobs:
           cp AdaptixServer/adaptixserver dist-server/
           cp AdaptixServer/profile.yaml dist-server/
           cp AdaptixServer/404page.html dist-server/
-          cp AdaptixServer/ssl_gen.sh dist-server/
+          cp AdaptixServer/install.sh dist-server/
+          cp tools/check-mingw-toolchain.sh dist-server/
+          chmod +x dist-server/install.sh dist-server/check-mingw-toolchain.sh
           for dir in AdaptixServer/extenders/*/; do
             name=$(basename "$dir")
             mkdir -p "dist-server/extenders/$name"
