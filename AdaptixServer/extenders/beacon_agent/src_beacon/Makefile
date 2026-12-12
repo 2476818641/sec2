@@ -1,7 +1,8 @@
 SOURCES := $(filter-out beacon/config.cpp, $(wildcard beacon/*.cpp))
 
-CXX_X64 := x86_64-w64-mingw32-g++
-CXX_X86 := i686-w64-mingw32-g++
+# 允许外部覆盖（CI 用 clang++ --target=... 编 agent 对象，换代码骨架）
+CXX_X64 ?= x86_64-w64-mingw32-g++
+CXX_X86 ?= i686-w64-mingw32-g++
 ASM_SYNTAX := -masm=intel
 
 BEACON_DIR := beacon

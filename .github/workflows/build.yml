@@ -176,7 +176,21 @@ jobs:
 
       - name: Compile beacon agent C++ objects (x64 + x86)
         run: |
-          make -C AdaptixServer/extenders/beacon_agent/src_beacon
+          set -e
+          # 关键：agent 的目标文件是**服务端构建期**编译好、随包分发的；
+          # 运行时 extender 只编 config.cpp 再链接。所以想拿到 clang 代码骨架，
+          # 必须在这里用 clang 编对象 —— 只在运行时换链接器是没用的。
+          CXX64="x86_64-w64-mingw32-g++"
+          CXX86="i686-w64-mingw32-g++"
+          if command -v clang++ >/dev/null 2>&1; then
+            CXX64="clang++ --target=x86_64-w64-windows-gnu"
+            CXX86="clang++ --target=i686-w64-windows-gnu"
+            echo "  agent objects: clang ($(clang++ --version | head -n1))"
+          else
+            echo "  agent objects: gcc (clang 不可用 —— 产物会带家族特征)"
+          fi
+          make -C AdaptixServer/extenders/beacon_agent/src_beacon \
+               CXX_X64="$CXX64" CXX_X86="$CXX86"
           for d in objects_http objects_smb objects_tcp objects_dns; do
             mv AdaptixServer/extenders/beacon_agent/src_beacon/$d AdaptixServer/extenders/beacon_agent/dist/$d
           done
