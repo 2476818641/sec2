@@ -167,17 +167,29 @@ make_cert() {
         bad "没有 openssl，无法生成证书"; return 1
     fi
 
-    # 允许自定义 CN（直接回车用 localhost；客户端接受指纹即可，CN 不影响连接）
+    # 证书字段要"像真证书"：自签 CN=localhost + 10 年有效期是扫描器眼里的强特征
+    # （Censys/Shodan 会索引证书字段）。这里用：真实域名做 CN + SAN、397 天（Let's Encrypt 风格）、
+    # 组织字段随机化。
     local cn="localhost"
     if [ "$ASSUME_YES" = "0" ] && [ -t 0 ]; then
-        printf '  证书 CN [localhost，回车使用默认]: '
+        printf '  证书 CN（你的域名，回车用 localhost）: '
         read -r ans || true
         [ -n "${ans:-}" ] && cn="$ans"
     fi
+    local orgs=("Example Consulting" "Acme Digital" "Nordwind Systems" "Lumen Media" "Blue Harbor Ltd")
+    local org="${orgs[$((RANDOM % ${#orgs[@]}))]}"
+    local san="DNS:$cn"
+    if printf '%s' "$cn" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+        san="IP:$cn"
+    fi
 
     if openssl req -x509 -nodes -newkey rsa:2048 -sha256 \
-            -keyout "$key" -out "$crt" -days 3650 \
-            -subj "/CN=$cn/O=Server" >/dev/null 2>&1; then
+            -keyout "$key" -out "$crt" -days 397 \
+            -subj "/C=US/ST=California/L=San Francisco/O=$org/OU=IT/CN=$cn" \
+            -addext "subjectAltName=$san" \
+            -addext "basicConstraints=CA:FALSE" \
+            -addext "keyUsage=digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth" >/dev/null 2>&1; then
         chmod 600 "$key"
         ok "生成成功：CN=$cn，有效期 3650 天"
         dim "    $crt"

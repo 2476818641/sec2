@@ -115,3 +115,54 @@ curl -sk https://c2.1q.l.cd/api/v1/status --data x -o /dev/null -w '%{http_versi
 | 用 `8443/50050/50051` 这类常见 C2 端口 | 这些端口本来就是 masscan 的重点 |
 | 一台机器上同时开 CS/Adaptix 多个 C2 | 交叉关联，一次被抓全烧 |
 | 不关 CF 的 Bot Fight | beacon 被挑战，链路不稳定（也容易被沙盒观察到） |
+
+## 8. 不开 SSH 隧道：teamserver 走高位端口 + 特征伪装
+
+不想每次都开 `ssh -L` 的话，按下面三点做就够（客户端直连 `高位端口`，无需隧道）。
+
+### 8.1 端口选择
+
+| 端口类型 | 例子 | 评价 |
+|---|---|---|
+| C2 常见端口 | 50050、8443、8080、443 | ❌ 全网 masscan 的重点，长期被扫 |
+| 云厂商高频端口 | 3389、22、2375、7001 | ❌ 同样在扫描列表里 |
+| **看起来像正常服务的端口** | 9443（管理面常用）、10443、20443、39000+、49152+（动态端口区） | ✅ 扫描收益低 |
+| 随机高位（每次部署换） | `$(shuf -i 30000-60000 -n 1)` | ✅ 最省心 |
+
+```yaml
+Teamserver:
+  interface: "0.0.0.0"
+  port: 39127          # ← 随机高位，别用 50050/8443
+  endpoint: "/v1/session"   # ← 别用默认 /endpoint
+```
+
+### 8.2 让"扫到也进不来"
+
+三层叠加，任何一层挡住扫描器就够：
+
+1. **云安全组白名单**：teamserver 端口只允许你常出网的 IP/网段（`x.x.x.x/32`）。
+   动态 IP 就放一个 /24 + 用 DDNS 脚本定时更新，比 SSH 隧道省事。
+2. **fail2ban**：连续 5 次 401/404 就封 1 小时
+   ```ini
+   [adaptix]
+   enabled  = true
+   port     = 39127
+   filter   = adaptix
+   logpath  = /root/go/Adaptix/logs/adaptix.log
+   maxretry = 5
+   bantime  = 3600
+   ```
+3. **端口敲门（可选）**：`knockd` 或一个 cloud-init 脚本，按顺序访问三个高位端口才临时放行。
+
+### 8.3 服务端特征（本仓库已改）
+
+| 特征 | 改前 | 改后（v1.2-94 起） |
+|---|---|---|
+| 响应头 | Go/gin 默认，没有 `Server` | 所有响应带 `Server: nginx/1.24.0` + `X-Content-Type-Options`/`Referrer-Policy`/`X-Frame-Options`（`camouflageMiddleware`，值可在 profile.yaml 改） |
+| 未知路径 | gin 默认 404 | 返回 `404page.html` + 你在 profile 里配置的头（已存在） |
+| 证书 | 自签 `CN=localhost`、3650 天 | `CN=<你的域名>` + SAN、397 天、随机组织字段（`install.sh` 生成；有真证书就换成真证书） |
+| 端点路径 | `/endpoint` | 改成随机路径，例如 `/v1/session`（`profile.yaml` 的 `endpoint`） |
+| TLS 版本/套件 | 默认 | 限制 TLS1.2–1.3 + 现代套件（已存在于 profile） |
+
+> 想更彻底：在 teamserver 前面再挂一层 nginx（`deploy/nginx-c2.conf` 的思路），
+> 把 JARM/JA3S 指纹也换成 nginx 的；客户端改成连 nginx 的 443（或用同一台 nginx 的另一个 server_name）。

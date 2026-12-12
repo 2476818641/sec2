@@ -247,6 +247,27 @@ func default404Middleware(httpError profile.TsHttpError) gin.HandlerFunc {
 	}
 }
 
+// camouflageMiddleware 给**所有**响应补上"正常站点"的头部。
+// 扫描器（Shodan/Censys/FOFA/Quake）会把"没有 Server 头、缺常见安全头"的 Go 服务
+// 归成非典型 Web 服务；补上这些之后，HTTP 层面的指纹与一台 nginx 站点一致。
+// Server 值可以在 profile.yaml 的 HttpServer.error.headers.Server 里改。
+func camouflageMiddleware(httpError profile.TsHttpError) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		if h.Get("Server") == "" {
+			server := "nginx/1.24.0"
+			if v, ok := httpError.Headers["Server"]; ok && v != "" {
+				server = v
+			}
+			h.Set("Server", server)
+		}
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		c.Next()
+	}
+}
+
 func NewTsConnector(ts Teamserver, tsProfile profile.TsProfile, httpServer profile.TsHttpServer) (*TsConnector, error) {
 	gin.SetMode(gin.ReleaseMode)
 
@@ -308,6 +329,9 @@ func NewTsConnector(ts Teamserver, tsProfile profile.TsProfile, httpServer profi
 
 	httpCfg := *httpServer.HTTP
 	httpErr := *httpServer.Error
+
+	// 全站响应头伪装（Server: nginx/1.24.0 + 常规安全头），必须在注册路由之前 Use
+	connector.Engine.Use(camouflageMiddleware(httpErr))
 
 	public_group := connector.Engine.Group(tsProfile.Endpoint)
 	public_group.Use(limitTimeoutMiddleware(httpCfg), default404Middleware(httpErr))
