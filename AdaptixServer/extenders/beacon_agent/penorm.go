@@ -26,11 +26,18 @@ var richEntries = [][2]uint32{
 	{0x000018E8, 1},
 }
 
-// mingw 特有段名 -> MSVC 习惯段名
+// mingw / GCC 特有段名 -> MSVC 习惯段名（MSVC 产物里不会出现 .rodata / .CRT / .idata）
 var sectionRename = map[string]string{
-	".idata": ".rdata",
-	".xdata": ".pdata",
-	".bss":   ".data",
+	".idata":  ".rdata", // 导入表在 MSVC 里并入 .rdata
+	".xdata":  ".pdata", // x64 异常表在 MSVC 里通常只有 .pdata
+	".bss":    ".data",  // 未初始化数据并入 .data
+	".rodata": ".rdata", // GCC 的只读数据段，MSVC 也叫 .rdata
+	".CRT":    ".rdata", // mingw 的 C++ 初始化表，MSVC 放在 .rdata 的 .CRT$XCU 里
+}
+
+// 保留不动的段名（改名可能影响工具链/系统识别）
+var sectionKeep = map[string]bool{
+	".text": true, ".rsrc": true, ".reloc": true, ".tls": true,
 }
 
 func peU16(d []byte, o int) uint16 { return binary.LittleEndian.Uint16(d[o:]) }
@@ -122,21 +129,47 @@ func peNormalize(data []byte, seed int64) []byte {
 	// 1) RICH header
 	injectRich(out, peOff, rnd)
 
-	// 2) 段名归一化
+	// 2) 段名归一化 + 去重（mingw 会产出两个 .pdata / 两个 .data，MSVC 不会）
 	secOff := opt + optSize
+	seen := map[string]bool{}
 	for i := 0; i < nsec; i++ {
 		no := secOff + i*40
-		if no+8 > len(out) {
+		if no+40 > len(out) {
 			break
 		}
 		name := make([]byte, 0, 8)
 		for j := 0; j < 8 && out[no+j] != 0; j++ {
 			name = append(name, out[no+j])
 		}
-		if newName, ok := sectionRename[string(name)]; ok {
+		cur := string(name)
+		if mapped, ok := sectionRename[cur]; ok {
+			cur = mapped
+		}
+		/* 重名处理：只对非保留段生效。重复段名本身就是 mingw 特征，
+		   这里按 MSVC 产物里真实出现过的段名依次兜底
+		   （可写：.data/.bss/.00cfg/.CRT；只读：.rdata/.didat/.gfids/.edata）。 */
+		if !sectionKeep[cur] && seen[cur] {
+			writable := peU32(out, no+36)&0x80000000 != 0 // IMAGE_SCN_MEM_WRITE
+			var alts []string
+			if writable {
+				alts = []string{".data", ".bss", ".00cfg", ".CRT"}
+			} else {
+				alts = []string{".rdata", ".didat", ".gfids", ".edata"}
+			}
+			for _, a := range alts {
+				if !seen[a] {
+					cur = a
+					break
+				}
+			}
+		}
+		if !sectionKeep[cur] {
+			seen[cur] = true
+		}
+		if cur != string(name) {
 			for j := 0; j < 8; j++ {
-				if j < len(newName) {
-					out[no+j] = newName[j]
+				if j < len(cur) {
+					out[no+j] = cur[j]
 				} else {
 					out[no+j] = 0
 				}

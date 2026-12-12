@@ -33,6 +33,15 @@ func TestPENormalize(t *testing.T) {
 
 	out := peNormalize(raw, 424242)
 
+	/* 可选：把归一化结果写出来，方便本地跑一遍连通性验证
+	   PENORM_TEST_OUT=/tmp/agent.norm.exe go test -run TestPENormalize */
+	if outp := os.Getenv("PENORM_TEST_OUT"); outp != "" {
+		if err := os.WriteFile(outp, out, 0644); err != nil {
+			t.Fatalf("写输出失败: %v", err)
+		}
+		t.Logf("已写出归一化产物: %s (%d 字节)", outp, len(out))
+	}
+
 	if len(out) != len(raw) {
 		t.Fatalf("长度变了: %d -> %d", len(raw), len(out))
 	}
@@ -89,7 +98,7 @@ func TestPENormalize(t *testing.T) {
 		}
 		name := string(bytes.TrimRight(out[no:no+8], "\x00"))
 		switch name {
-		case ".idata", ".xdata", ".bss":
+		case ".idata", ".xdata", ".rodata":
 			t.Errorf("段名未归一化: %s", name)
 		}
 		t.Logf("  section[%d] = %s", i, name)
