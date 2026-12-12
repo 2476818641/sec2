@@ -269,6 +269,49 @@ run_server() {
 }
 
 # ============================================================================
+
+# ============================================================================
+# 附加检查：暴露面（防止被网络空间搜索引擎收录成 C2）
+# ============================================================================
+check_exposure() {
+    step "附加：暴露面检查"
+    local iface port
+    iface=$(awk '/^Teamserver:/{f=1} f&&/^  interface:/{gsub(/"/,"",$2); print $2; exit}' "$PROFILE")
+    port=$(awk '/^Teamserver:/{f=1} f&&/^  port:/{print $2; exit}' "$PROFILE")
+
+    if [ "${iface:-}" = "0.0.0.0" ] || [ -z "${iface:-}" ]; then
+        warn "Teamserver 绑在 0.0.0.0:${port}（管理面暴露在公网）"
+        dim "    建议改成 127.0.0.1，客户端用 ssh -L ${port}:127.0.0.1:${port} 或 WireGuard 连接"
+        dim "    理由：Shodan/Censys 会直接扫到团队服务端的管理面板"
+    else
+        ok "Teamserver 绑在 ${iface}:${port}（未暴露到公网）"
+    fi
+
+    if command -v ss >/dev/null 2>&1; then
+        local pub
+        pub=$(ss -lntH 2>/dev/null | awk '$4 ~ /^(0\.0\.0\.0|\*|\[::\]):/ {print $4}' | sort -u)
+        if [ -n "$pub" ]; then
+            dim "    当前对外监听的端口："
+            printf '%s\n' "$pub" | sed 's/^/      /'
+            dim "    只应保留 80/443（前面挂 nginx）；8443/8009 建议只监听 127.0.0.1"
+        fi
+    fi
+
+    if [ -f "$HERE/server.rsa.crt" ]; then
+        local cn
+        cn=$(openssl x509 -noout -subject -in "$HERE/server.rsa.crt" 2>/dev/null | sed -n 's/.*CN *= *//p')
+        if [ "${cn:-localhost}" = "localhost" ]; then
+            warn "证书 CN=localhost（自签）—— 公网暴露会被 Censys 索引并打标"
+            dim "    建议：nginx 用 Let's Encrypt 真证书（certbot -d <你的域名>），或挂 CF 用它的证书"
+        fi
+    fi
+
+    if [ -f "$HERE/deploy/nginx-c2.conf" ] || [ -f "$HERE/nginx-c2.conf" ]; then
+        ok "检测到 nginx 前置配置（JARM/证书/错误页都会被换成普通站点的样子）"
+    else
+        dim "    提示：仓库 deploy/nginx-c2.conf 可把 listener 藏在 nginx 后面（推荐）"
+    fi
+}
 main() {
     printf '%sAdaptixServer 部署向导%s\n' "$C_B" "$C_Z"
     dim "目录: $HERE"
@@ -280,6 +323,7 @@ main() {
 
     make_cert || exit 1
     ask_config || exit 1
+    check_exposure
 
     if [ "$NO_START" = "1" ]; then
         printf '\n%s配置完成。启动：%s./adaptixserver -profile profile.yaml\n' "$C_DIM" "$C_Z"
