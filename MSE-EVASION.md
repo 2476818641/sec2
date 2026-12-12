@@ -296,3 +296,25 @@ IAT Hiding 构建里 `Evasion.cpp` 整体退化为桩（没有那些 Win32 导�
 
 开关总览见 §7.3（`-DNO_AMSI_ETW_PATCH` / `-DLEGACY_AMSI_BYTEPATCH` / `-DUSE_MODULE_STOMPING` /
 `-DSTOMP_BOF` / `-DNO_ANTI_EMU` / `-DNO_WAITREASON_MASK`）。
+---
+
+## 10. 睡眠掩码（尝试与回退）
+
+社区做法（Ekko/Foliage）：睡眠期间把映像/堆加密，醒来还原，专门打内存扫描与静止信标检出。
+
+本仓库的 `WaitMask.cpp` 早就有一套（`SleepObfInit` / `SleepObfTrackRegion` / `SleepEncrypt` /
+`SleepDecrypt`，AES-GCM + 随机密钥），但**从来没人调用 `SleepObfTrackRegion`**，所以一直是死代码。
+
+本轮尝试接线（`SleepObfEnableForOwnImage()`：遍历自身 PE，把**可写且不可执行**的段
+`.data`/`.bss` 登记进去；`.text` 不能登记——睡眠循环本身在 `.text` 里跑，加密它会立刻崩）。
+
+**实测失败**：登记后 agent 只发出 1 个心跳就退出。
+根因是自引用：掩码自己的登记表（`g_SleepRegions` / `g_SleepRegionSizes` / `g_SleepKey`）就住在
+`.bss`/`.data` 里，加密这两个段会把**区域表本身**也加密 → 醒来 `SleepDecrypt` 读到脏的长度/地址 → 崩。
+
+**修法（下一步）**：把掩码状态放进独立段并排除登记——
+```c
+static PVOID g_SleepRegions[MAX] __attribute__((section(".maskdata")));
+// SleepObfEnableForOwnImage 里跳过 name == ".maskdata" 的段
+```
+当前状态：函数保留但**未调用**（`MainAgent` 里只有 `SleepObfInit()`），默认构建不受影响。

