@@ -998,7 +998,10 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	      只有 Linker 仍是 clang 时才需要手工补 --target 与 mingw 库路径。 */
 	if useClang {
 		lFlags += " -nodefaultlibs"
-		postLibs += " -lmingw32 -lmingwex -lmoldname -lmsvcrt -lgcc"
+		/* -nodefaultlibs 同时会去掉默认的 Win32 导入库（kernel32 等），必须显式补上；
+		   而且顺序要排在 CRT 之后（crt2.o / libmingw32.a 里的 __imp_Sleep、__imp_VirtualQuery
+		   之类靠它解析）。少了这行，Linux 上会报一堆 undefined reference to `__imp_*'。 */
+		postLibs += " -lmingw32 -lmingwex -lmoldname -lmsvcrt -lgcc -lkernel32 -luser32 -lshell32 -ladvapi32"
 	}
 	if strings.HasPrefix(filepath.Base(Linker), "clang") {
 		lFlags += clangTarget
