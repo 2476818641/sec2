@@ -21,7 +21,9 @@
 #include "ProcLoader.h"
 #include "utils.h"
 
-#if !defined(IAT_HIDING) && !defined(NO_AMSI_ETW_PATCH) && !defined(LEGACY_AMSI_BYTEPATCH)
+#if defined(_WIN64) && !defined(IAT_HIDING) && !defined(NO_AMSI_ETW_PATCH) && !defined(LEGACY_AMSI_BYTEPATCH)
+/* 只实现 x64：32 位 CONTEXT 里的字段是 Eip/Esp/Eax，且 DR 断点在 Wow64 下行为不同；
+   x86 构建直接退化为桩 -> 调用方自动走字节补丁。 */
 
 static PVOID g_EtwTarget  = NULL;
 static PVOID g_AmsiTarget = NULL;
@@ -132,7 +134,7 @@ BOOL PatchlessAmsiEtw(void)
 	return TRUE;
 }
 
-#else   /* IAT Hiding / 关闭 / 旧字节补丁构建：退化为桩 */
+#else   /* x86 / IAT Hiding / 关闭 / 旧字节补丁构建：退化为桩 */
 
 BOOL  PatchlessAmsiEtw(void)    { return FALSE; }
 ULONG PatchlessGetHitCount(void) { return 0; }
