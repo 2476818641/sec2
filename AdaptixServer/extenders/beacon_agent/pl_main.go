@@ -971,7 +971,10 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	   具体路径由 clangCrossFlags 探测（Debian / Ubuntu / Arch / Fedora / msys2 布局不同），
 	   探不到就由上层回落到 mingw g++，不会留下一个编不过的构建。 */
 	if useClang {
-		lFlags += " -static -static-libstdc++"
+		/* 链接阶段也必须带 --target：clangTarget 原先只加进 cFlags（编译），
+		   链接命令没带 -> clang 按宿主 ELF 目标调链接器，mingw 的 ld 收到
+		   "-m elf_x86_64"，报 unrecognised emulation mode（Supported: i386pep i386pe）。 */
+		lFlags += " -static -static-libstdc++" + clangTarget
 		crossL, crossP, crossInfo := clangCrossFlags(generateConfig.Arch)
 		lFlags += crossL
 		postLibs += crossP
