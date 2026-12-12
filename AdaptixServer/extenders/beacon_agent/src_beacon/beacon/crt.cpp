@@ -288,10 +288,17 @@ extern "C" {
     //=============================================================================
 
 #if ASM_GCC_STYLE
+/* clang 的编译器运行时（libclang_rt / libgcc）自带 ___chkstk_ms 与 __chkstk，
+   这里再定义会与它的 intel 语法汇编器冲突（test [rcx],rcx 无尺寸前缀、1:/2: 数字标签）。
+   所以：clang 构建不定义，交给运行时。 */
+#if defined(__clang__)
+#define BEACON_SKIP_CHKSTK 1
+#endif
 // GCC/Clang/MinGW/Zig: emit __main stub for static constructor init
     void __main(void) {}
 
 #ifdef _WIN64
+#if !defined(BEACON_SKIP_CHKSTK)
     NAKED_FUNC void ___chkstk_ms(void)
     {
         asm volatile(
@@ -314,8 +321,10 @@ extern "C" {
             "ret\n"
             );
     }
+#endif
 
     // Clang on Windows may call __chkstk instead of ___chkstk_ms
+#if !defined(BEACON_SKIP_CHKSTK)
     NAKED_FUNC void __chkstk(void)
     {
         asm volatile(
@@ -338,7 +347,9 @@ extern "C" {
             "ret\n"
             );
     }
+#endif
 #else // x86
+#if !defined(BEACON_SKIP_CHKSTK)
     NAKED_FUNC void ___chkstk_ms(void)
     {
         asm volatile(
@@ -361,7 +372,9 @@ extern "C" {
             "ret\n"
             );
     }
+#endif
 
+#if !defined(BEACON_SKIP_CHKSTK)
     NAKED_FUNC void __chkstk(void)
     {
         asm volatile(
@@ -384,6 +397,7 @@ extern "C" {
             "ret\n"
             );
     }
+#endif
 
     // Some linkers look for _alloca or _chkstk aliases
     NAKED_FUNC void _chkstk(void)

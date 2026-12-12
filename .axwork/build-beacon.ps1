@@ -95,6 +95,7 @@ $hs = Join-Path $ext 'src_beacon\files\hashes.py'
 $ObjectFiles = @('Agent','AgentConfig','AgentInfo','ApiLoader','beacon_functions','bof_loader','bloat','Boffer','Commander','crt','Crypt','Downloader','Encoders','Evasion','JobsController','MainAgent','MemorySaver','Packer','Pivotter','ProcLoader','Proxyfire','std','Stomper','Syscalls','utils','WaitMask')
 $files = @($cfgOut, (Join-Path $obj "Connector$($Transport.ToUpper()).$Arch.o"))
 $LFlags = @('-Os', '-s', '-Wl,-s,--gc-sections', '-static-libgcc')
+if ($Clang) { $LFlags += @('-static', '-static-libstdc++') }
 $postLibs = @()
 if ($Format -eq 'Exe') {
     $files += (Join-Path $obj "main.$Arch.o"); $LFlags += '-mwindows'; $outName = "agent.$Arch.exe"
