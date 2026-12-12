@@ -23,7 +23,7 @@ $obj  = Join-Path $work 'objects'
 New-Item -ItemType Directory -Force -Path $obj | Out-Null
 
 $COMMON = @(
-    $(if ($Stomp) { '-DUSE_MODULE_STOMPING' } else { '-DNOSTOMP' }),'-I', $src, '-fpermissive', '-w', '-masm=intel', '-fPIC',
+    $(if ($Stomp) { '-DUSE_MODULE_STOMPING' } else { '-DNOSTOMP' }), '-I', $src, '-fpermissive', '-w', '-masm=intel', '-fPIC',
             '-fno-stack-protector', '-fno-strict-overflow', '-fno-delete-null-pointer-checks',
             '-fno-strict-aliasing', '-fno-builtin', '-fno-exceptions',
             '-fno-unwind-tables', '-fno-asynchronous-unwind-tables')

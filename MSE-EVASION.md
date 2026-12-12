@@ -197,3 +197,48 @@ stomping 只能改掉 VAD 归属（私有 RWX → image 映射），过不了内
 | `-DUSE_MODULE_STOMPING`（本地 `-Stomp`） | 关 | 用踩踏的合法模块 `.text` 作为 BOF 可执行池 |
 | `-DNO_ANTI_EMU` | 关 | 关掉反模拟器门 |
 | `-DNO_WAITREASON_MASK` | 关 | 退回 `NtDelayExecution` 睡眠 |
+---
+
+## 8. 两条 opt-in 特性的最终结论（本轮实测收口）
+
+### 8.1 Module stomping —— 机制成立，但**不能承载 COFF/BOF**
+
+实测链路（`-Stomp` 构建）：
+
+```
+sacrificial: mfreadwrite.dll          <- StompInit 成功：取到 .text（0xe33cc 字节），一次 RWX
+BOF 结果: "bof: rel32 out of range"    <- 把 BOF 段放进踩踏区后，所有 REL32 越界
+```
+
+**根因（架构性，不是 bug）**：COFF 段里对 `kernel32/kernelbase` 的引用是 **REL32（±2GB 位移）**，
+而踩踏模块（如 `mfreadwrite.dll`）+ 目标 API（`kernel32` @0x7ffd…）和踩踏模块（@0x7ff8…）
+相距 >4GB，位移装不下。真正的 module stomping 载体在社区里是**位置无关的 shellcode**（自带
+PEB 遍历 + 直接/间接系统调用，没有任何外部重定位），而不是带导入表的 COFF。
+
+因此本仓库的最终处理：
+- `Stomper.cpp` 保留（`StompInit` 能正确拿到合法模块的 `.text` 池，实测 `mfreadwrite.dll` 成功）；
+- **BOF 段仍走私有 `VirtualAlloc`**；把 BOF 放进踩踏区是编译开关 `-DSTOMP_BOF`（自带上述限制，
+  默认不开）；
+- 踩踏区将来用于**位置无关的 shellcode stager/注入载荷**，那条路是成立的。
+
+顺带修复了一个真实隐患：`ObjectExecute` 里导入函数表 `mapFunctions` 若与段不同域，
+REL32 也会越界——现在 `mapFunctions` 已在 `-DSTOMP_BOF` 时同域分配，并把该错误的
+提示文案保留在 loader 里（`bof: rel32 out of range (section and mapFunctions too far apart)`）。
+
+### 8.2 patchless AMSI/ETW —— 仍差"装断点"的最后一步
+
+代码、开关、文档齐；默认关。**阻塞点已定位到具体一行**：
+`ArmBreakpoints()` 用 `RtlCaptureContext` + `NtContinue` 在同一栈帧应用 DR，
+`NtContinue` 恢复到 capture 点之后 → 自旋（实测：进程存活、0 个请求）。
+
+两种修法（下一轮直接照做）：
+1. 起一个**辅助线程**，用 `OpenThread(THREAD_GET_CONTEXT|THREAD_SET_CONTEXT)` 拿主线程句柄，
+   在辅助线程里 `GetThreadContext` → 写 `Dr0/Dr1/Dr7` → `SetThreadContext`（主线程此时阻塞在
+   `WaitForSingleObject`，醒来后 DR 已生效）；
+2. 或者干脆不在外部装：在 VEH 里拿到 `ContextRecord` 时直接写 `Dr0/Dr1/Dr7` 再
+   `EXCEPTION_CONTINUE_EXECUTION`。
+
+### 8.3 目前默认构建（已验证）
+
+默认（无任何额外开关）：`seed 随机` + 反模拟器 + WaitReason + IAT 伪装 + 字节补丁 AMSI/ETW
+→ 上线、任务、BOF 全部正常。`-Stomp` 构建：额外加载牺牲模块、BOF 仍正常。

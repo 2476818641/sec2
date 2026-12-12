@@ -179,6 +179,11 @@ DWORD WINAPI AgentMain(LPVOID lpParam)
 	PatchEtwAmsi();
 #endif
 
+#ifdef USE_MODULE_STOMPING
+	/* 启动时就初始化踩踏池（诊断期先无条件执行） */
+	StompInit();
+#endif
+
 	g_Agent = new Agent();
 
 	/* Fail closed: a profile that cannot be decrypted (wrong key, truncated

@@ -18,6 +18,34 @@
 #include "utils.h"
 #include "Syscalls.h"
 
+#ifdef STOMP_TRACE
+/* 仅诊断用：把 StompInit 每一步写进 %TEMP%\stomp.log（非 IAT Hiding 构建才可用） */
+static void StompTrace(const char* msg)
+{
+	char path[MAX_PATH];
+	DWORD nPath = GetTempPathA(MAX_PATH, path);
+	if (nPath) {
+		const char* tag = "stomp.log";
+		for (int i = 0; tag[i] && nPath < MAX_PATH - 1; i++)
+			path[nPath++] = tag[i];
+		path[nPath] = 0;
+	}
+	HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ,
+	                       NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h != INVALID_HANDLE_VALUE) {
+		DWORD w = 0;
+		DWORD n = 0;
+		while (msg[n]) n++;
+		WriteFile(h, msg, n, &w, NULL);
+		WriteFile(h, "\r\n", 2, &w, NULL);
+		CloseHandle(h);
+	}
+}
+#define TRACE(x) StompTrace(x)
+#else
+#define TRACE(x)
+#endif
+
 #ifdef USE_MODULE_STOMPING
 
 /* 候选牺牲品：小、常见、本进程基本用不到（多媒体/调试相关） */

