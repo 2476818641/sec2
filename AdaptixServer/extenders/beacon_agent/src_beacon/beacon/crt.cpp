@@ -484,3 +484,24 @@ namespace __cxxabiv1 {
 }
 
 #endif // COMPILER_GCC || COMPILER_CLANG
+
+//=============================================================================
+// IAT Hiding 构建用 -nostdlib，libstdc++ 不被链接：
+// Connector 基类是多态类，vtable 会引用 __cxa_pure_virtual；缺它链接期报
+// "undefined symbol: __cxa_pure_virtual"。这里给出最小实现（正常执行路径不会调用）。
+//=============================================================================
+#if defined(IAT_HIDING)
+extern "C" void __cxa_pure_virtual(void)
+{
+    for (;;) { }
+}
+
+extern "C" int __cxa_atexit(void (*)(void*), void*, void*)
+{
+    return 0;
+}
+
+extern "C" void __cxa_finalize(void*)
+{
+}
+#endif

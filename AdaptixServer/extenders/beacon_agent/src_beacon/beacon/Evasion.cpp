@@ -15,7 +15,6 @@
 // __imp_GetThreadContext 之类会解析失败；agent 其余部分本来就是运行时解析，
 // 这里也照做（按 djb2 哈希从 kernel32 / kernelbase 取）。
 //
-// 构建条件：x64 且未关闭；x86 / IAT Hiding 构建退化为桩（调用方自动走字节补丁）。
 // ============================================================================
 
 #include <windows.h>
@@ -24,7 +23,7 @@
 #include "ProcLoader.h"
 #include "utils.h"
 
-#if defined(_WIN64) && !defined(IAT_HIDING) && !defined(NO_AMSI_ETW_PATCH) && !defined(LEGACY_AMSI_BYTEPATCH)
+#if defined(_WIN64) && !defined(NO_AMSI_ETW_PATCH) && !defined(LEGACY_AMSI_BYTEPATCH)
 
 /* ---- 运行时解析的线程 API（不产生导入表条目） ---- */
 typedef HANDLE (WINAPI* pfnOpenThread)(DWORD, BOOL, DWORD);
@@ -193,7 +192,7 @@ BOOL PatchlessAmsiEtw(void)
 	return TRUE;
 }
 
-#else   /* x86 / IAT Hiding / 关闭 / 旧字节补丁构建：退化为桩 */
+#else   /* x86 / 关闭 / 旧字节补丁构建：退化为桩 */
 
 BOOL  PatchlessAmsiEtw(void)     { return FALSE; }
 ULONG PatchlessGetHitCount(void) { return 0; }
