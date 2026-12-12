@@ -194,3 +194,49 @@ rm -f .axwork/beacon-http-Exe/objects/*.o && .axwork/build-beacon.ps1 -Transport
   DLL 里再叠加本文件第 1 轮（去家族明文 + PE 归一化）的收益最大。
 - 沙盒对"签名宿主 + 立即申请可执行内存"很敏感。真实场景里建议 BOF 按需加载
   （不用就不加载），而不是启动即预热。
+---
+
+## 8. 白加黑（DLL + IAT Hiding）入口的实测结论
+
+用户路线：白加黑入口，生成时**勾选 IAT Hiding**。本节是把这条路真正跑通后的结论与坑。
+
+### 8.1 生成与实测（全部本地验证过）
+
+```powershell
+# 生成 DLL + IAT Hiding（等价于客户端勾选 IAT Hiding 的 DLL 格式）
+.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format DLL -IatHiding
+#   -> .axwork\beacon-http-DLL-iathide\agent.x64.dll   105472 字节
+```
+
+用最小宿主（`LoadLibraryA` + 等 20 秒）载入，配合假 C2：
+
+```
+host alive=True
+#2 inbound: [taskId][cmd=0x33 BOF_OUT][type][len=22]"hello from bof, int=7"  ...
+```
+
+→ **DLL + IAT Hiding 形态下：上线、任务、BOF 全部正常**；`pe_normalize.py` 处理后再跑一遍，同样正常。
+
+### 8.2 这个形态下的指纹现状（`sig_audit.py` 实测）
+
+| 项 | DLL + IAT Hiding | 说明 |
+|---|---|---|
+| 导入表 | **只有 `KERNEL32.dll`**（`.idata` 0x198） | 比 Exe 形态（KERNEL32+msvcrt、31 函数）干净得多；剩下的是 `DllMain` 里线程/定时器那几个 API，属必需 |
+| 段 | `.text .data .rdata .bss .edata .idata .reloc`（7 个） | 有 `.edata`（导出表，白加黑必需），比 Exe 少了 `.pdata/.xdata/.tls/.rsrc` |
+| RICH | **无** | 归一化后会注入 |
+| 导出表 | 有（`.edata`），供宿主调用 | 白加黑要求导出名与宿主期望一致（客户端"Sideloading"选项里填的就是这份定义） |
+| 字符串 | 无 `bcrypt`/`Adaptix` 等家族明文 | 与第 1 轮一致 |
+
+### 8.3 踩到的坑（已修，仅影响本地复现脚本）
+
+`agent.x64.dll` 链接时报一堆 `undefined reference to __imp_CreateThread / __imp_CloseHandle / __imp_CreateThreadpoolTimer …`
+—— 原因是 `-lkernel32` 放在了对象文件**之前**，`ld` 不解析。
+`pl_main.go` 里对应的是 `postLibs`（在对象之后）所以真实生成路径没问题；本地脚本 `.axwork/build-beacon.ps1` 的
+`-lkernel32` 挪到 `$postLibs` 后通过。**结论：客户端勾 IAT Hiding 生成的 DLL 不会踩到这个坑**，但如果自己改脚本要注意 `-l` 顺序。
+
+### 8.4 白加黑场景下还要注意
+
+1. **导出名**：DLL 的导出必须与宿主期望一致（客户端的 Sideloading 定义文件决定），否则宿主加载失败。
+2. **IAT Hiding ≠ 零导入**：`DllMain` 用的线程/定时器 API 仍会进 `.idata`（只有 KERNEL32）。想更干净就得把这些调用也改成哈希解析（工作量中等，收益一般）。
+3. **宿主信誉**：优先选签名良好、行为面干净的宿主；DLL 侧叠第 1 轮（去家族明文 + PE 归一化）收益最大。
+4. **进程侧指纹**：白加黑会暴露"签名宿主 + 非签名 DLL 的模块列表"，这是内存扫描（MSE `!MTB`、GDATA `Gen:Heur`）最容易命中的点，静态层改不到，需要后续做模块隐藏/手工映射。
