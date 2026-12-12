@@ -248,6 +248,13 @@ NtUnmapViewOfSection
 NtWaitForSingleObject
 NtDelayExecution
 NtQueryVirtualMemory
+OpenThread
+GetThreadContext
+SetThreadContext
+GetCurrentThreadId
+WaitForSingleObject
+CloseHandle
+CreateThread
 """
 
 ##############################################
