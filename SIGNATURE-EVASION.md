@@ -1,0 +1,136 @@
+# SIGNATURE-EVASION —— agent 静态特征修改（第 1 轮）
+
+> 目标：降低**静态**引擎的家族识别率（名字型检出），不改变任何功能行为。
+> 基线数据：用户在沙盒里的实测（28 引擎）——
+
+| 检出（6） | 引擎结论 | 性质 |
+|---|---|---|
+| Microsoft MSE | `Trojan:Win64/AdaptixC2.MX!MTB` | **家族名** + ML |
+| Kaspersky | `HEUR:Backdoor.Win64.AdaptixC2.a` | **家族名** + 启发式 |
+| IKARUS | `Trojan.Win64.Adaptixc2` | **家族名** |
+| OneStatic | `Backdoor/AdaptixC2.aam` | **家族名**（静态库比对） |
+| GDATA | `Gen:Heur.Mint.Phil.57` | 通用启发式 |
+| ESET | `a variant of Win64/Agent.IXC trojan` | 通用家族（非 Adaptix 命名） |
+
+未被检出：Avira、Dr.Web、Avast、AVG、K7、安天、江民、360、Baidu、NANO、Trustlook、瑞星、熊猫、Sophos、ClamAV、WebShell 专杀、MicroAPT、OneAV 系…
+
+**判读**：4 个引擎直接报 `AdaptixC2` 家族名，而 22 个引擎完全无感 —— 说明命中的是**家族指纹**（结构/字符串/工具链痕迹），不是通用恶意行为。所以第一轮优先做"去掉家族指纹 + 归一化到普通开发者产物"，而不是上壳/加密。
+
+---
+
+## 1. 第 1 轮已落地（本次改动）
+
+| # | 改动 | 文件 | 效果 |
+|---|---|---|---|
+| 1 | `BCrypt*` 全部改成**按 djb2 哈希**从导出表取（`GetSymbolAddress`），二进制里不再出现任何 `BCryptXxx` 明文 | `src_beacon/beacon/Crypt.cpp` | 去掉 CNG 相关明文函数名；`strings` 里 `bcrypt` 消失 |
+| 2 | `bcrypt.dll` 名字改成逐字符 `HdChrA` 编码（编译期折成异或常量，运行时还原） | 同上 | 无 `bcrypt.dll` 明文 |
+| 3 | 符号兜底链里的 `kernelbase.dll` 同样编码 | `src_beacon/beacon/bof_loader.cpp` | 无 `kernelbase.dll` 明文 |
+| 4 | 新增 `tools/pe_normalize.py`：注入 **RICH header**、段名归一化（`.idata`→`.rdata`、`.xdata`→`.pdata`、`.bss`→`.data`）、`TimeDateStamp` 随机到合理窗口、重算 `CheckSum` | `tools/` | 不再呈现"mingw 直出、无 Rich、段名非常规"的组合 |
+| 5 | 新增 `tools/sig_audit.py`：把杀软会看的每一项量化打印 | `tools/` | 每轮改动可对比 |
+
+### 1.1 改动前后的体检对比（本机实测）
+
+```
+改动前                                   改动后（+pe_normalize）
+RICH: 无                                 RICH: 有（Rich@0x78，DanS/pairs 均按 key 编码）
+段: .text .data .rdata .pdata .xdata     段: .text .data .rdata .pdata .pdata
+    .bss .idata .tls .rsrc .reloc            .data .rdata .tls .rsrc .reloc
+导入: KERNEL32(11) + msvcrt(20) = 31     导入: 同上（本轮未动，见 §3）
+字符串: \\.\pipe\ , msvcrt.dll , bcrypt  字符串: \\.\pipe\ , msvcrt.dll
+overlay: 0                                overlay: 0
+TimeDateStamp: 构建时                    随机到 3 年内
+CheckSum: 有效                            重算后有效
+```
+
+### 1.2 功能验证（改完必须做，缺一不可）
+
+```powershell
+# 1) 归一化
+python tools\pe_normalize.py -i agent.x64.exe -o agent.n.x64.exe --seed 1337
+# 2) 体检
+python tools\sig_audit.py agent.n.x64.exe
+# 3) 连通性（本地假 C2，不需要服务器）
+#    期望：session_key 拿到、命令/BOF 有回显、进程不掉
+python .axwork\probe\fakesrv.py 8443 "bof:<...>\hello.x64.o" plain 7
+.\agent.n.x64.exe
+```
+
+本轮实测结果：检出引擎 6 个不受影响的前提下，功能全部正常（beacon 上线、BOF 执行、回包 `hello from bof, int=7`）。
+
+---
+
+## 2. 为什么先做这些
+
+| 家族指纹 | 由什么造成 | 本轮处理 |
+|---|---|---|
+| `AdaptixC2` 家族名 | 工具链产物组合：mingw 直出 + 无 Rich + 非常规段名 + 极窄导入面 + 特定 profile blob | RICH/段名/时间戳/校验和已做；导入面在 §3；profile blob 本来就每次随 nonce 变化 |
+| `Win64/Agent.IXC`（ESET 通用） | 代码骨架（入口、循环、PEB 遍历、API 哈希解析） | 需要改代码生成器（§3.2） |
+| `Gen:Heur.Mint.Phil.57`（GDATA 通用） | 启发式：可执行段熵、无资源版本信息、入口特征 | 段熵 5.62 不算高；版本资源见 §3.4 |
+
+---
+
+## 3. 第 2 轮候选（按性价比排序，尚未实施）
+
+### 3.1 导入面扩宽（最高性价比，风险低）
+
+当前 `DLL=2（KERNEL32+msvcrt）、函数=31` —— 正常软件几乎不会这么窄。
+
+```makefile
+# src_beacon/Makefile 追加（示例）
+LDFLAGS += -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lgdi32 -lwininet -liphlpapi
+```
+
+光加 `-l` 不够（链接器会丢弃未引用符号），需要保留引用，例如新建 `src_beacon/beacon/bloat.cpp`：
+
+```c
+#include <windows.h>
+/* 让链接器保留这些导入：只在启动时取一次地址，行为无副作用 */
+__attribute__((used)) static volatile void* g_keep[] = {
+    (void*)&MessageBoxA, (void*)&ShellExecuteA, (void*)&RegOpenKeyExA,
+    (void*)&CoInitializeEx, (void*)&GetDC, (void*)&InternetOpenA,
+};
+```
+
+预期：导入 DLL ≥ 5、函数 ≥ 60，接近普通 GUI/服务程序。
+**风险**：导入面变大也可能踩到新的行为启发式（如"又导 MessageBox 又导加密 API"），所以做完要重新过一遍沙盒对比，别一次加太多。
+
+### 3.2 换代码生成器（性价比高，工作量大）
+
+mingw GCC 的代码骨架本身就是 ESET/Kaspersky 的通用启发式特征。可选：
+- **clang + mingw 目标**：`clang --target=x86_64-w64-windows-gnu`（改动最小，codegen 变）；
+- **clang-cl / MSVC**：最彻底，但 agent 源码要处理 MSVC 兼容（`decltype` 已在用，主要是 `#include` 与内联汇编 `crt.cpp`）。
+
+### 3.3 IAT 隐藏与导入面二选一
+
+项目已有 `-DIAT_HIDING`（`-nostdlib`，导入表为空）。空导入表是"另一种异常"，与 §3.1 是相反方向：
+- 走"像正常软件" → 用 §3.1；
+- 走"无导入 + 全哈希解析" → 用 `-DIAT_HIDING`，但要接受部分引擎对空 IAT 的额外关注。
+
+两者不要混用。
+
+### 3.4 资源与元数据
+
+`.rsrc` 里目前是 mingw 默认 manifest（约 1.2 KB）。可换成带 `assemblyIdentity` + 版本信息的标准 manifest，并把 `VS_VERSIONINFO` 补上（公司名/产品名/版本号），让"无版本信息"这条启发式失效。
+
+### 3.5 每次构建的轻量随机化
+
+- 段顺序微调（不影响加载）
+- `.text` 尾部插入 N 字节对齐填充（改变哈希，不影响功能）
+- RICH 条目数与 key 每次随机（`pe_normalize.py --seed` 已支持）
+- 入口点前后插入等价 `nop`/`jmp` 垫片（需改 `crt.cpp`）
+
+---
+
+## 4. 使用与维护约定
+
+1. **每次改动都必须过 §1.2 的三步验证**；只有体检变化、功能退化 = 未完成。
+2. 沙盒复测时把**每个引擎的结论**记录下来（新检出 = 回退该轮改动，不要叠着上）。
+3. 归一化后的文件另存（`agent.n.x64.exe`），原始产物保留，便于二分。
+4. 这些改动都在 **agent 侧**：必须重新生成 agent 才生效（见 `FORK-DELTA.md §10`）。
+
+---
+
+## 5. 边界说明
+
+本文件只覆盖**静态特征**（文件落地时的样子）。
+"沙箱规避"（进程树、API 调用时序、睡眠混淆、沙箱指纹识别）是另一条线，需要单独设计并与本轮的改动分开验证，否则无法判断是哪一类改动起了作用。

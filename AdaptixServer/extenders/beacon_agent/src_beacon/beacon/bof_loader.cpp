@@ -137,8 +137,18 @@ void* FindProcBySymbol(char* symbol)
 		   BOF_ERROR_SYMBOL。这里依次试 kernelbase / kernel32 / advapi32 / ntdll。 */
 		if (!resolved && funcName) {
 			static HMODULE s_kernelbase = NULL;
-			if (!s_kernelbase)
-				s_kernelbase = ApiWin->LoadLibraryA("kernelbase.dll");
+			if (!s_kernelbase) {
+				/* 特征：不落 "kernelbase.dll" 明文，逐字符用 HdChrA 编码后再还原 */
+				char kbName[15];
+				kbName[0]  = HdChrA('k'); kbName[1]  = HdChrA('e'); kbName[2]  = HdChrA('r');
+				kbName[3]  = HdChrA('n'); kbName[4]  = HdChrA('e'); kbName[5]  = HdChrA('l');
+				kbName[6]  = HdChrA('b'); kbName[7]  = HdChrA('a'); kbName[8]  = HdChrA('s');
+				kbName[9]  = HdChrA('e'); kbName[10] = HdChrA('.'); kbName[11] = HdChrA('d');
+				kbName[12] = HdChrA('l'); kbName[13] = HdChrA('l'); kbName[14] = 0;
+				for (int i = 0; i < 14; i++)
+					kbName[i] = HdChrA(kbName[i]);
+				s_kernelbase = ApiWin->LoadLibraryA(kbName);
+			}
 
 			HMODULE mods[4];
 			int modCount = 0;
