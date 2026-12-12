@@ -318,3 +318,46 @@ static PVOID g_SleepRegions[MAX] __attribute__((section(".maskdata")));
 // SleepObfEnableForOwnImage 里跳过 name == ".maskdata" 的段
 ```
 当前状态：函数保留但**未调用**（`MainAgent` 里只有 `SleepObfInit()`），默认构建不受影响。
+---
+
+## 11. 第二轮沙盒结果分析：家族名打不掉的原因（重要）
+
+| 引擎 | 第一轮 | 第二轮（本轮全手段后） | 读法 |
+|---|---|---|---|
+| MSE | `Trojan:Win64/AdaptixC2.MX!MTB` | `Backdoor:Win64/AdaptixC2.MKB!MTB` | 家族名**不变**，变体字母变了 → 仍是家族/相似度命中，不是容器特征 |
+| ESET | `Win64/Agent.IXC`（通用） | **`Win64/AdaptixC2.K`**（家族名） | 从"通用可疑"升级成"明确家族" → 说明它认的是**代码身份** |
+| 卡巴斯基 | `HEUR:...AdaptixC2.a` | 同 | 不变 |
+| IKARUS | `Trojan.Win64.Adaptixc2` | 同 | 不变 |
+| GDATA | `Gen:Heur.Mint.Phil.57`（静态启发） | **`Dump:Generic.Dacic.19084.6967641D`** | 前缀 `Dump:` = **内存转储扫描**命中 → 内存里仍有可识别结构 |
+| OneStatic | `Backdoor/AdaptixC2.aam` | 同 | 静态库/相似度比对，稳定命中 |
+
+**结论（这轮最大的收获）**：
+1. 容器的活我们已经做完了（RICH/段名/时间戳/校验和/去明文/IAT 伪装/每构建换种子），
+   但 **4 个引擎的家族名一个都没掉** → 家族特征**不在容器里，在代码里**。
+2. ESET 从通用名变成家族名，是反向证据：它跟的是**代码相似度**（同一份源码编出来的骨架）。
+3. GDATA 换成 `Dump:` 前缀 → 内存扫描命中：运行态结构（profile / 模块布局 / 可执行内存特征）
+   仍有可识别点。
+
+### 11.1 因此下一步只有三个方向（按可行性排序）
+
+| 方向 | 做法 | 现状 |
+|---|---|---|
+| **① 换代码生成器** | clang / MSVC 重新编译整个 agent —— 代码骨架全变，直接打击四条家族名 | 工具链**已装好**：`E:\msys64\clang64\bin\clang++.exe`（clang 23.1.7，target `x86_64-w64-windows-gnu`）；本地脚本加 `-Clang` 即可切换。**当前阻塞**：`crt.cpp` 里有 4 处 MASM 风格的内联汇编写法（`test [rcx], rcx` 无尺寸前缀、`1:` / `2:` 数字标签、`ja 1b`），clang 的 intel 语法汇编器不接受。修法：把这几块搬进独立的 `.S` 文件（用 `.code64`/AT&T 或 `.intel_syntax noprefix` 显式标注），或改成 `LEA/`CMP`` 等价实现 |
+| **② 载荷分层（loader + stage）** | 一个小 loader（无 C2 逻辑）负责把主载荷取回并在内存里跑 —— loader 本身不像 Adaptix，主载荷不再以 PE 落地 | 未做。这是社区对付相似度引擎的标准做法（Adaptix 的骨架根本没进沙盒的文件） |
+| **③ 内存侧收口** | 睡眠掩码（修 `.maskdata` 自引用）+ 踩踏池承载 PIC 载荷 + 合成 `.pdata` | 睡眠掩码代码在、未启用（§10）；`StompExec` 已就绪缺 PIC 载荷 |
+
+### 11.2 先做①的理由
+
+- 只改构建方式、不动业务代码，风险最低；一次编译就能拿去做沙盒对照。
+- 若 clang 版把 4 条家族名打掉，说明方向对，再叠②③；
+- 若 clang 版仍然同族命中，说明规则是**行为/内存**层（对应 GDATA 的 `Dump:` 与 MSE 的 `!MTB`），
+  那就直接转②（分层）而不是继续磨静态。
+
+本地复现（等 `crt.cpp` 的汇编块改完后）：
+
+```powershell
+.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe -Clang -Seed 3131
+# 期望：同样的上线 + BOF 回包，但 .text 的代码形状、段大小、节熵都与 gcc 版不同
+```
+
+> 当前默认构建（gcc）已确认可用：上线 + BOF 回包正常（本轮 seed 2626 复测通过）。

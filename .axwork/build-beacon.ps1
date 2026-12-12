@@ -9,11 +9,12 @@ param(
     [string]$Format = 'Exe',
     [int]$Seed = 0,
     [switch]$Stomp,
-    [switch]$PatchlessLegacy
+    [switch]$PatchlessLegacy,
+    [switch]$Clang
 )
 $ErrorActionPreference = 'Stop'
 $env:Path = 'E:\msys64\mingw64\bin;' + $env:Path
-$CXX = 'E:\msys64\mingw64\bin\x86_64-w64-mingw32-g++.exe'
+if ($Clang) { $CXX = 'E:\msys64\clang64\bin\clang++.exe'; $env:Path = 'E:\msys64\clang64\bin;' + $env:Path } else { $CXX = 'E:\msys64\mingw64\bin\x86_64-w64-mingw32-g++.exe' }
 $OD  = 'E:\msys64\mingw64\bin\x86_64-w64-mingw32-objdump.exe'
 
 $root = 'D:\Adaptix\sec2'
