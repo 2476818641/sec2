@@ -169,3 +169,28 @@ rm -f .axwork/beacon-http-Exe/objects/*.o && .axwork/build-beacon.ps1 -Transport
 | "调整非系统常规内存访问权限为只读可执行，可能存在运行时代码生成或载荷解密执行行为" | `PatchEtwAmsi()`（`MainAgent.cpp`）：把 `ntdll!EtwEventWrite`、`amsi!AmsiScanBuffer` 改成 `PAGE_READWRITE` → 打补丁 → 还原 `PAGE_EXECUTE_READ`；以及 BOF 加载器把段从 RW 改成 RX（`bof_loader.cpp:222`）、`Boffer.cpp:134` 的 RX | ① AMSI/ETW 补丁做成编译开关（默认关）；② BOF 段一次性按 `PAGE_EXECUTE_READWRITE` 分配、**不再调用 `NtProtectVirtualMemory`**（回到官方行为），消除"保护属性变更"事件 |
 | "系统敏感操作" | 同上（对 `ntdll`/`amsi` 代码段写入）+ 令牌操作 | 同上；令牌操作属功能必需，只能通过减少无关 API 调用降低权重 |
 | "将函数插入到线程的 APC 队列中，常用于线程注入" | 本仓库**没有任何 `NtQueueApcThread` 调用点**（只有 `Syscalls.h` 里的声明/封装）→ 大概率是沙盒把"堆上代码 + 新线程"归类为 APC 注入 | 需要实测确认：关掉 BOF（不执行）后再丢沙盒，看该条是否消失 |
+---
+
+## 7. 第 1.6 轮：行为层改动的第一刀（默认开启）
+
+用户决定：**AMSI/ETW 补丁默认开**（CTF 走白加黑，宿主是签名的正常程序，行为面已有天然掩护），
+所以这轮只做"减少检测事件"，不改默认行为。
+
+| # | 改动 | 文件 | 效果 |
+|---|---|---|---|
+| 1 | BOF 段**一次性按目标权限分配**（可执行段 `PAGE_EXECUTE_READWRITE`、数据段 `PAGE_READWRITE`），**之后不再调用 `NtProtectVirtualMemory`** | `bof_loader.cpp::AllocateSections` | 消除"RW → RX 变更"这一整类事件（沙盒原话：*调整非系统常规内存访问权限为只读可执行…*） |
+| 2 | `mapFunctions` 分配即可写，去掉 RW → RW 的二次 protect | `bof_loader.cpp::ObjectExecute` | 少一次保护属性调用（同步 BOF 与异步 BOF 两条路径） |
+| 3 | 异步 BOF（`Boffer.cpp`）同样去掉 `PAGE_EXECUTE_READ` 的二次 protect | `Boffer.cpp` | 同上 |
+| 4 | `PatchEtwAmsi()` 加编译开关 `-DNO_AMSI_ETW_PATCH`，**默认不定义（即默认打补丁）** | `MainAgent.cpp` | 需要测"敏感操作"这条是否来自 AMSI/ETW 时，一次编译即可对比 |
+
+验证（假 C2 + 真 agent）：上线正常、BOF 执行、回包 `hello from bof, int=7`；
+`sig_audit.py` 只剩 `\\.\pipe\` 与 `msvcrt.dll` 两处字符串，PE 归一化后 RICH/段名/时间戳/校验和全部正常。
+
+### 7.1 白加黑场景下的注意点
+
+- 白加黑（签名宿主 + 恶意 DLL）**不会**消除 "可执行内存申请" 这条：BOF 必然要在内存里执行，
+  所以第 1 条做的是"减少事件次数"，不是"消除事件"。
+- 宿主进程本身决定了进程信誉，因此**优先选签署良好、行为面干净的宿主**；
+  DLL 里再叠加本文件第 1 轮（去家族明文 + PE 归一化）的收益最大。
+- 沙盒对"签名宿主 + 立即申请可执行内存"很敏感。真实场景里建议 BOF 按需加载
+  （不用就不加载），而不是启动即预热。

