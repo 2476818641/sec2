@@ -149,3 +149,51 @@ python .axwork\probe\fakesrv.py 8443 "bof:<...>\hello.x64.o" plain 7
   agent 会"启动即退、0 请求"（就是本轮踩到的症状）。
 - 生成器每次会写 `API hash seed: N` 到 build log，排障时先看这一行是否和二进制匹配。
 - 本地脚本 `.axwork/build-beacon.ps1 -Seed <N>` 可复现某个特定种子；不传则随机，构建后自动恢复工作区里的默认头文件。
+---
+
+## 7. patchless AMSI/ETW 与 Module stomping 的实现状态（opt-in）
+
+两条都按社区方案写了代码并接入构建，但**默认关闭**，因为在我这台测试机上都还没达到"可用"标准。
+默认路径（字节补丁 + 私有内存池）功能已验证无回归。
+
+### 7.1 patchless AMSI/ETW（`beacon/Evasion.cpp`，`-DENABLE_PATCHLESS_AMSI`）
+
+实现：`RtlAddVectoredExceptionHandler` + `DR0 = ntdll!EtwEventWrite`、`DR1 = amsi!AmsiScanBuffer`，
+命中 `STATUS_SINGLE_STEP` 时把 `RIP = [RSP]`、`RSP += 8`、`RAX = 0`（等于"函数调用后立刻返回 0"），
+一个字节都不改代码段。`PatchlessGetHitCount()` 可查命中次数。
+
+**阻塞点（实测）**：开启后进程存活但**不再上线**（0 个请求）。原因是装断点的方式：
+`ArmBreakpoints()` 里用 `RtlCaptureContext` + `NtContinue` 在同一栈帧恢复执行，
+`NtContinue` 会把 RIP 恢复到 capture 点之后，于是 `ArmBreakpoints` 循环重入/自旋。
+**修法**：改成两种之一 ——
+① 由独立线程 `/` 目标线程自己执行 `RtlCaptureContext`+`NtContinue`（一线程一次）；
+② 不在 VEH 之外装断点，改成在 VEH 拿到 `ContextRecord` 时直接写 `Dr0/Dr1/Dr7` 再
+   `EXCEPTION_CONTINUE_EXECUTION`（无需 capture/continue）。
+改完打开 `-DENABLE_PATCHLESS_AMSI` 再验证，默认仍走字节补丁。
+
+### 7.2 Module stomping（`beacon/Stomper.cpp`，`-DUSE_MODULE_STOMPING`）
+
+实现：`StompInit()` 依次尝试 `mfreadwrite.dll` / `xpsservices.dll` / `dbgcore.dll`，
+取其中**最大可执行段**，一次 `NtProtectVirtualMemory(PAGE_EXECUTE_READWRITE)` 后作为可执行池；
+`StompAlloc()` 是 16 字节对齐的 bump 分配器；`bof_loader.cpp::AllocateSections` 对**可执行段**
+优先从这个池里切，切不到自动退回私有 `VirtualAlloc`（行为不变）。
+
+**阻塞点（实测）**：功能正常（上线 + BOF 回包都对），但检查 agent 进程模块表时**牺牲 DLL 没被加载**
+→ 说明 `StompInit` 三个候选全部失败（`LoadLibraryA` 失败或可执行段判定没通过）。
+`found_exec_section` 的阈值是 `VirtualSize >= 0x800`，理论上 mfreadwrite 的 `.text` 足够大，
+下一步加日志确认是哪一步失败（`LoadLibraryA` 还是段判定还是 `NtProtectVirtualMemory`）。
+
+**合成 `.pdata`（`RtlAddFunctionTable`）未实现**：需要本地定义 `UNWIND_INFO` / `RUNTIME_FUNCTION`
+（`ntdll.h` 与 `winnt.h` 里冲突），并按 image base 换算 RVA。这条不做的话，
+stomping 只能改掉 VAD 归属（私有 RWX → image 映射），过不了内核 ETW 的 callstack 校验——
+所以**合成 .pdata 是 stomping 的必要配套**，要和 7.2 一起收尾。
+
+### 7.3 开关汇总
+
+| 开关 | 默认 | 作用 |
+|---|---|---|
+| `-DENABLE_PATCHLESS_AMSI` | 关 | 走 VEH + DR 的 patchless AMSI/ETW（当前有 7.1 的自旋问题） |
+| `-DNO_AMSI_ETW_PATCH` | 关 | 完全不打补丁（做 A/B 对照用） |
+| `-DUSE_MODULE_STOMPING`（本地 `-Stomp`） | 关 | 用踩踏的合法模块 `.text` 作为 BOF 可执行池 |
+| `-DNO_ANTI_EMU` | 关 | 关掉反模拟器门 |
+| `-DNO_WAITREASON_MASK` | 关 | 退回 `NtDelayExecution` 睡眠 |

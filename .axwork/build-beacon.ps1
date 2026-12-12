@@ -7,7 +7,8 @@ param(
     [string]$Arch = 'x64',
     [switch]$IatHiding,
     [string]$Format = 'Exe',
-    [int]$Seed = 0
+    [int]$Seed = 0,
+    [switch]$Stomp
 )
 $ErrorActionPreference = 'Stop'
 $env:Path = 'E:\msys64\mingw64\bin;' + $env:Path
@@ -21,7 +22,8 @@ $work = Join-Path $root ('.axwork\beacon-' + $Transport + '-' + $Format + $(if (
 $obj  = Join-Path $work 'objects'
 New-Item -ItemType Directory -Force -Path $obj | Out-Null
 
-$COMMON = @('-I', $src, '-fpermissive', '-w', '-masm=intel', '-fPIC',
+$COMMON = @(
+    $(if ($Stomp) { '-DUSE_MODULE_STOMPING' } else { '-DNOSTOMP' }),'-I', $src, '-fpermissive', '-w', '-masm=intel', '-fPIC',
             '-fno-stack-protector', '-fno-strict-overflow', '-fno-delete-null-pointer-checks',
             '-fno-strict-aliasing', '-fno-builtin', '-fno-exceptions',
             '-fno-unwind-tables', '-fno-asynchronous-unwind-tables')
@@ -88,7 +90,7 @@ $hs = Join-Path $ext 'src_beacon\files\hashes.py'
 "seed=$Seed regenerated ApiDefines.h" | Out-File -Append -Encoding utf8 $LOG
 
 # === step3 link (LFlags from pl_main.go) ===
-$ObjectFiles = @('Agent','AgentConfig','AgentInfo','ApiLoader','beacon_functions','bof_loader','bloat','Boffer','Commander','crt','Crypt','Downloader','Encoders','JobsController','MainAgent','MemorySaver','Packer','Pivotter','ProcLoader','Proxyfire','std','Syscalls','utils','WaitMask')
+$ObjectFiles = @('Agent','AgentConfig','AgentInfo','ApiLoader','beacon_functions','bof_loader','bloat','Boffer','Commander','crt','Crypt','Downloader','Encoders','Evasion','JobsController','MainAgent','MemorySaver','Packer','Pivotter','ProcLoader','Proxyfire','std','Stomper','Syscalls','utils','WaitMask')
 $files = @($cfgOut, (Join-Path $obj "Connector$($Transport.ToUpper()).$Arch.o"))
 $LFlags = @('-Os', '-s', '-Wl,-s,--gc-sections', '-static-libgcc')
 $postLibs = @()
