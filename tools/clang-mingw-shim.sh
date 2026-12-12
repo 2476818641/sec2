@@ -2,12 +2,14 @@
 # ============================================================================
 # clang++ 包装：给 Adaptix 的 agent 交叉编译补上 mingw 工具链（Debian/Ubuntu）
 #
-# Debian 上 clang 的 mingw 交叉支持不完整，三个坑按顺序：
+# Debian 上 clang 的 mingw 交叉支持不完整，四个坑按顺序：
 #   ① 默认用宿主 ld，找不到 mingw 导入库        -> cannot find -lkernel32
 #   ② -fuse-ld=lld 会挑到 /usr/bin/ld.lld（ELF）-> unknown file type (COFF)
-#   ③ 光给 /usr/x86_64-w64-mingw32/lib 还不够：libstdc++/libgcc/libgcc_s
-#      在 gcc 自己的版本目录里（/usr/lib/gcc/x86_64-w64-mingw32/<ver>-posix）
-#      -> cannot find -lstdc++ / -lgcc / -lgcc_s
+#   ③ 只给 /usr/<triple>/lib 不够：libstdc++/libgcc 在
+#      /usr/lib/gcc/<triple>/<ver>-posix/       -> cannot find -lstdc++ / -lgcc
+#   ④ Debian 12 的 libmingw32.a 是 UCRT 版构建，缺 -lucrt ->
+#      undefined reference to `__acrt_iob_func' / fprintf / signal / calloc
+#      （且 CRT 库之间有循环依赖，必须用 --start-group 包起来，顺序才不敏感）
 #
 # 安装：
 #   sudo cp tools/clang-mingw-shim.sh /usr/local/bin/clang++
@@ -21,14 +23,19 @@
 # ============================================================================
 
 REAL_CLANG=/usr/bin/clang++
-ARCH_TRIPLE=x86_64-w64-mingw32
-MINGW_BIN=/usr/$ARCH_TRIPLE/bin
-MINGW_LIB=/usr/$ARCH_TRIPLE/lib
-MINGW_LD=/usr/bin/$ARCH_TRIPLE-ld
+T=x86_64-w64-mingw32
+MINGW_BIN=/usr/$T/bin
+MINGW_LIB=/usr/$T/lib
+MINGW_LD=/usr/bin/$T-ld
 
-# gcc 运行时库目录（版本号会变，动态找最新的一个）
-GCC_LIB=$(ls -d /usr/lib/gcc/$ARCH_TRIPLE/*/ 2>/dev/null | tail -1)
-[ -z "$GCC_LIB" ] && GCC_LIB=/usr/lib/gcc/$ARCH_TRIPLE/12-posix/
+# gcc 运行时库目录（版本号会变，动态找最新一个）
+GCC_LIB=$(ls -d /usr/lib/gcc/$T/*/ 2>/dev/null | tail -1)
+[ -z "$GCC_LIB" ] && GCC_LIB=/usr/lib/gcc/$T/12-posix/
+
+# CRT 库：Debian 12 是 UCRT 构建，需要 -lucrt
+CRT="-lmingw32 -lmingwex -lmoldname"
+[ -f "$MINGW_LIB/libucrt.a" ] && CRT="$CRT -lucrt"
+[ -f "$MINGW_LIB/libmsvcrt.a" ] && CRT="$CRT -lmsvcrt"
 
 # 编译阶段只补工具链查找路径；链接阶段再补库
 case " $* " in
@@ -42,6 +49,8 @@ case " $* " in
       "$@" \
       -L"$MINGW_LIB" \
       -L"$GCC_LIB" \
-      -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32
+      -Wl,--start-group \
+      $CRT -ladvapi32 -lshell32 -luser32 -lkernel32 \
+      -Wl,--end-group
     ;;
 esac
