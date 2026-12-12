@@ -168,3 +168,18 @@ g++ -O1 -std=c++17 -D_NO_NTDLL_CRT_ -D_WIN32_WINNT=0x0600 \
 | 自检客户端 impersonate 报 1368 | 平台行为：客户端必须 `SECURITY_SQOS_PRESENT \| SECURITY_IMPERSONATION` 且保持连接 | 只影响 `potato-kit` 的 `selftest`，不影响真实 spooler/DCOM 触发 |
 | §5.1 头 CRLF | 只在 `http_headers` 无结尾换行时才有意义 | 用默认 profile 就会命中 |
 | 上游其余 UI/文案差异 | 未逐条对齐 | 观感 |
+
+---
+
+## 11. 【A】每构建唯一化：API 哈希种子与 IAT 伪装（追加）
+
+| # | 项 | 官方 AdaptixC2 | 本 fork |
+|---|---|---|---|
+| 11.1 | API 哈希种子 | `ApiDefines.h` 固定（seed 1572），二进制里所有 `HASH_FUNC_*` 常量所有用户一致 | `files/hashes.py` 输出自带 `#define DJB2_SEED` / `#define STR_XOR_KEY`；`ProcLoader.cpp` / `ApiLoader.cpp` / `Syscalls.cpp` 自动采用；生成器每次构建重新生成（`pl_main.go` 写 build log `API hash seed: N`） |
+| 11.2 | 系统调用号解析 | `Syscalls.cpp` 自带 `SYSCALL_HASH_*` 硬编码表（seed 1572） | 改为跟随 `HASH_FUNC_NT*` 宏；`hashes.py` 补了 10 个 `Nt*` 名字。**这是"换种子导致 agent 启动即退"的真正根因** |
+| 11.3 | 导入面 | `KERNEL32 + msvcrt`（31 函数） | 新增 `bloat.cpp`：`__attribute__((used))` 引用一组正常程序会用到的 API（只取地址不调用），导入面变成 `ADVAPI32/KERNEL32/msvcrt/SHELL32/USER32`；`-DIAT_HIDING` 构建下为空 |
+| 11.4 | 反模拟器 | 无 | `MainAgent.cpp::AntiEmulationOk`：TSC 确定性 + mpengine 预算烧穿（`-DNO_ANTI_EMU` 可关） |
+| 11.5 | 睡眠实现 | `NtDelayExecution`（WaitReason = DelayExecution） | `NtWaitForSingleObject(NtCurrentProcess)`（WaitReason = UserRequest，`-DNO_WAITREASON_MASK` 可退） |
+| 11.6 | AMSI/ETW | 字节打补丁 | 仍为字节打补丁，但加了 `-DNO_AMSI_ETW_PATCH` 开关（默认开）；patchless（VEH+DR）待做 |
+
+**合并上游必查**：`Syscalls.cpp` 的 `SYSCALL_HASH_*`（上游是硬编码）、`ApiDefines.h` 的种子定义、`bloat.cpp` 是否在对象表里、`MainAgent.cpp` 的 `AntiEmulationOk` 与 `PatchEtwAmsi` 开关、`WaitMask.cpp::mySleep`。

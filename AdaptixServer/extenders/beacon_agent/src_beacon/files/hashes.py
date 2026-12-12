@@ -238,6 +238,16 @@ BCryptDecrypt
 BCryptGenRandom
 EtwEventWrite
 AmsiScanBuffer
+NtAllocateVirtualMemory
+NtWriteVirtualMemory
+NtProtectVirtualMemory
+NtCreateThreadEx
+NtCreateSection
+NtMapViewOfSection
+NtUnmapViewOfSection
+NtWaitForSingleObject
+NtDelayExecution
+NtQueryVirtualMemory
 """
 
 ##############################################

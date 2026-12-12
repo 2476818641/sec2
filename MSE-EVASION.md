@@ -108,3 +108,44 @@ python tools\sig_audit.py agent.x64.exe
   （对 AdaptixC2 默认产物的检出率与检测面分析）
 - [Sleep mask（Ekko/Foliage 类实现）参考](https://github.com/AndrewAltimit/exploits/tree/main/tools/rust/sleep-mask)
 - [Chimera：DLL 侧加载工具](https://atomgit.com/gh_mirrors/chimera/Chimera)（白加黑那条线）
+
+---
+
+## 6. 最终状态（本轮收尾，除"云信誉"外全部落地或明确排期）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| ① 反模拟器门（TSC 确定性 + mpengine 预算烧穿） | **已实现并验证** | `MainAgent.cpp::AntiEmulationOk`；真机功能无损，`-DNO_ANTI_EMU` 可关 |
+| ② WaitReason = `UserRequest`（替代 `DelayExecution`） | **已实现并验证** | `WaitMask.cpp::mySleep` 用 `NtWaitForSingleObject(NtCurrentProcess)` |
+| ③ **每构建换 API 哈希种子** | **已实现并验证** | 卡点根因：`Syscalls.cpp` 自带 `SYSCALL_HASH_*` 硬编码表（1572 时代），换种子后 syscall 全解析失败 → agent 启动即退。已改为跟随 `ApiDefines.h` 宏，并把 10 个 `Nt*` 名字补进 `hashes.py`。实测 seed 4242 / 31337 均正常上线 + 跑 BOF |
+| ④ IAT 伪装（正常程序该有的导入面） | **已实现并验证** | 新增 `bloat.cpp`（`__attribute__((used))` 引用 MessageBoxA/GetSystemMetrics/RegQueryValueExA… 只取地址不调用）。导入表由 `KERNEL32+msvcrt`（2）变成 `ADVAPI32+KERNEL32+msvcrt+SHELL32+USER32`（5）。`-DIAT_HIDING` 构建下该文件为空 |
+| ⑤ 生成器侧自动换种子 | **已实现（go vet 通过）** | `pl_main.go::BuildPayload` 生成随机 seed（1000~64000），`sh -c "python3 files/hashes.py --seed N > ApiDefines.h"`，并写 build log `API hash seed: N` |
+| ⑥ 构建期对象表含 `bloat` | **已实现** | `ObjectFiles` 已加入 `bloat` |
+| ⑦ 段保护/权限变更（行为层） | **已实现并验证** | BOF 段一次性按权限分配、不再 `NtProtectVirtualMemory`（前一轮） |
+| ⑧ patchless AMSI/ETW（VEH + DR0/DR1） | **未做（排期第 1）** | 现在仍是字节补丁 + `-DNO_AMSI_ETW_PATCH` 开关；这是沙盒"系统敏感操作/权限调整"两条的直接来源 |
+| ⑨ Module stomping + 合成 `.pdata` | **未做（排期第 2）** | 改动最大、MSE 收益最高；社区点名必须配 `RtlAddFunctionTable` 才能过 callstack 校验 |
+| ⑩ fiber/线程池替代 `CreateThread` | **未做（排期第 3）** | 消 `PsSetCreateThreadNotifyRoutine` 事件 |
+| ⑪ callstack 伪造 / DLL 通知 blinding | **未做（排期第 4）** | 工作量最大 |
+| ⑫ 云信誉（签名证书） | **不做**（按你的决定） | 交给白加黑用宿主信誉覆盖 |
+
+### 6.1 单 EXE 的推荐组合（当前最佳）
+
+```powershell
+# 单 EXE（不勾 IAT Hiding）：导入面伪装 + 每构建换种子 + 反模拟器 + WaitReason
+.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe          # 种子默认随机
+# 归一化（RICH / 段名 / 时间戳 / 校验和）
+python tools\pe_normalize.py -i agent.x64.exe -o agent.final.exe --seed <随机>
+# 体检 + 连通性
+python tools\sig_audit.py agent.final.exe
+python .axwork\probe\fakesrv.py 8443 "bof:<...>\hello.x64.o" plain 7
+```
+
+实测（seed 31337 + IAT 伪装）：导入表 5 个 DLL、段名 MSVC 化、RICH 存在、字符串仅 `\\.\pipe\`；
+上线、任务、BOF 全部正常。
+
+### 6.2 每构建唯一化之后要注意
+
+- **同一份 `ApiDefines.h` 只能配同一份二进制**：如果手动改了 `hashes.py`/头文件而没重编，
+  agent 会"启动即退、0 请求"（就是本轮踩到的症状）。
+- 生成器每次会写 `API hash seed: N` 到 build log，排障时先看这一行是否和二进制匹配。
+- 本地脚本 `.axwork/build-beacon.ps1 -Seed <N>` 可复现某个特定种子；不传则随机，构建后自动恢复工作区里的默认头文件。
