@@ -743,15 +743,6 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 		Filename += ".exe"
 		if generateConfig.IatHiding {
 			if generateConfig.Arch == "x86" {
-				if useClang {
-					/* clang64 的 libc++/libunwind/winpthread 必须静态链，否则目标机报 STATUS_DLL_NOT_FOUND
-					   （本地实测踩到 0xC0000135）；同时关掉 -masm 差异带来的告警。 */
-					lFlags += " -static -static-libstdc++"
-					/* 交叉 clang --target=mingw 不像 gcc 驱动那样自动带上 mingw 的导入库：
-					   Evasion.cpp / bloat.cpp 是本案里第一处静态 Win32 导入，缺库就报
-					   undefined reference to __imp_CreateThread / MessageBoxA 之类。这里显式补全。 */
-					postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
-				}
 				lFlags += " -Wl,-e,_WinMain@16"
 			} else {
 				lFlags += " -Wl,-e,WinMain"
@@ -811,6 +802,15 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	}
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, fmt.Sprintf("Output format: %s, Filename: %s", generateConfig.Format, Filename))
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "Linking payload...")
+
+	/* clang 交叉编译的收尾参数（对**所有**输出格式生效，和 IAT Hiding / 架构无关）：
+	   - libc++/libunwind/winpthread 必须静态链，否则目标机报 0xC0000135；
+	   - 交叉 clang --target=mingw 不像 gcc 驱动那样自动带 mingw 导入库，
+	     bloat.cpp（IAT 伪装）与其余静态导入会报 undefined reference to MessageBoxA 之类。 */
+	if useClang {
+		lFlags += " -static -static-libstdc++"
+		postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
+	}
 
 	var buildArgs []string
 	buildArgs = append(buildArgs, strings.Fields(lFlags)...)
