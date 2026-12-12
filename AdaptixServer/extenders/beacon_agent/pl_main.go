@@ -583,6 +583,7 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	)
 
 	useClang := false
+	clangTarget := ""
 
 	/// START CODE HERE
 
@@ -608,7 +609,7 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 		cmdConfig      string
 	)
 
-	cFlags := CFlags
+	cFlags := CFlags + clangTarget
 	lFlags := LFlags
 	postLibs := ""
 
@@ -665,6 +666,15 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	if cand := clangCompilerFor(generateConfig.Arch); cand != "" {
 		Compiler = cand
 		useClang = true
+		/* 裸 clang++ 在 Linux 上默认目标是 ELF，必须显式指定 Windows 目标；
+		   Debian/Ubuntu 不带 arch 前缀的 clang 包装器，所以这里补 --target。 */
+		if strings.HasPrefix(cand, "clang") {
+			if generateConfig.Arch == "x86" {
+				clangTarget = " --target=i686-w64-windows-gnu"
+			} else {
+				clangTarget = " --target=x86_64-w64-windows-gnu"
+			}
+		}
 	}
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
 		fmt.Sprintf("Compiler: %s (clang=%v)", Compiler, useClang))
