@@ -22,16 +22,30 @@ SERVER_BIN="$HERE/adaptixserver"
 NO_START=0
 PROBE_ONLY=0
 ASSUME_YES=0
+CERT_ARG=""
+KEY_ARG=""
 
 for a in "$@"; do
     case "$a" in
         --no-start)   NO_START=1 ;;
         --probe-only) PROBE_ONLY=1 ;;
         --yes|-y)     ASSUME_YES=1 ;;
+        --cert=*)     CERT_ARG="${a#--cert=}" ;;
+        --key=*)      KEY_ARG="${a#--key=}" ;;
         -h|--help)    sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "未知参数: $a"; exit 2 ;;
     esac
 done
+
+# 交互判定：默认看 stdin 是否为 TTY；INSTALL_FORCE_INTERACTIVE=1 可强制交互
+# （用于"管道喂答案"的自动化场景，也方便自测）
+if [ "${INSTALL_FORCE_INTERACTIVE:-}" = "1" ]; then
+    INTERACTIVE=1
+elif [ "$ASSUME_YES" = "0" ] && [ -t 0 ]; then
+    INTERACTIVE=1
+else
+    INTERACTIVE=0
+fi
 
 if [ -t 1 ]; then
     C_OK=$'\033[32m'; C_WARN=$'\033[33m'; C_ERR=$'\033[31m'; C_DIM=$'\033[2m'; C_B=$'\033[1m'; C_Z=$'\033[0m'
@@ -151,31 +165,93 @@ probe_env() {
 }
 
 # ============================================================================
-# 第 2 步：自签证书（替代原 ssl_gen.sh）
+# 第 2 步：证书 —— 自签 或 使用已有证书（acme.sh / certbot / CF Origin Cert）
 # ============================================================================
-make_cert() {
-    step "2/3 自签证书"
+
+# 校验 cert 与 key 是否配对（RSA / ECC 都适用：比较公钥指纹）
+cert_key_match() {
+    local c="$1" k="$2" a b
+    a=$(openssl x509 -noout -pubkey -in "$c" 2>/dev/null | openssl sha256 2>/dev/null)
+    b=$(openssl pkey -pubout -in "$k" 2>/dev/null | openssl sha256 2>/dev/null)
+    [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
+# 列出机器上能自动找到的证书，每行：cert|key|描述
+discover_certs() {
+    local d dd name
+    # 1) acme.sh（ECC 与 RSA 两种目录布局）
+    local seen_dirs=" "
+    for base in /root/.acme.sh "$HOME/.acme.sh" /etc/acme.sh; do
+        [ -d "$base" ] || continue
+        for dd in "$base"/*; do
+            [ -d "$dd" ] || continue
+            case "$seen_dirs" in *" $dd "*) continue ;; esac
+            seen_dirs="$seen_dirs$dd "
+            name=$(basename "$dd")
+            if [ -f "$dd/fullchain.cer" ] && [ -f "$dd/$name.key" ]; then
+                printf '%s|%s|acme.sh %s\n' "$dd/fullchain.cer" "$dd/$name.key" "$name"
+            elif [ -f "$dd/fullchain.cer" ] && [ -f "$dd/${name%_ecc}.key" ]; then
+                printf '%s|%s|acme.sh %s\n' "$dd/fullchain.cer" "$dd/${name%_ecc}.key" "$name"
+            fi
+        done
+    done
+    # 2) certbot / Let's Encrypt
+    for d in /etc/letsencrypt/live/*; do
+        [ -f "$d/fullchain.pem" ] || continue
+        printf '%s|%s|Let'"'"'s Encrypt %s\n' "$d/fullchain.pem" "$d/privkey.pem" "$(basename "$d")"
+    done
+    # 3) 当前目录里已有的
+    [ -s "$HERE/server.rsa.crt" ] && [ -s "$HERE/server.rsa.key" ] && \
+        printf '%s|%s|本地 server.rsa（已有）\n' "$HERE/server.rsa.crt" "$HERE/server.rsa.key"
+    return 0
+}
+
+# 把证书装到服务端目录并写进 profile.yaml
+install_cert() {
+    local src_crt="$1" src_key="$2"
+    local dst_crt="$HERE/server.rsa.crt" dst_key="$HERE/server.rsa.key"
+
+    if ! cert_key_match "$src_crt" "$src_key"; then
+        bad "证书与私钥不配对：$src_crt / $src_key"; return 1
+    fi
+
+    if [ "$(readlink -f "$src_crt")" != "$(readlink -f "$dst_crt" 2>/dev/null || echo)" ]; then
+        cp -f "$src_crt" "$dst_crt"
+        cp -f "$src_key" "$dst_key"
+    fi
+    chmod 644 "$dst_crt"; chmod 600 "$dst_key"
+
+    # profile.yaml 里指向新文件（用 python3 正则替换，保持其它内容不动）
+    if [ -f "$PROFILE" ]; then
+        python3 - "$PROFILE" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+s = re.sub(r'(?m)^  cert: .*', '  cert: "server.rsa.crt"', s, count=1)
+s = re.sub(r'(?m)^  key: .*',  '  key: "server.rsa.key"',  s, count=1)
+open(p, 'w', encoding='utf-8').write(s)
+PY
+    fi
+
+    ok "证书已就位：$dst_crt / $dst_key（key 权限 600）"
+    dim "    主体: $(openssl x509 -noout -subject -in "$dst_crt" 2>/dev/null | sed 's/^subject=//')"
+    dim "    生效: $(openssl x509 -noout -startdate -in "$dst_crt" 2>/dev/null | cut -d= -f2)  →  到期: $(openssl x509 -noout -enddate -in "$dst_crt" 2>/dev/null | cut -d= -f2)"
+    dim "    SAN : $(openssl x509 -noout -ext subjectAltName -in "$dst_crt" 2>/dev/null | tail -1 | sed 's/^ *//')"
+    dim "    指纹: $(openssl x509 -noout -fingerprint -sha256 -in "$dst_crt" 2>/dev/null | cut -d= -f2)"
+    return 0
+}
+
+make_cert_selfsigned() {
     local crt="$HERE/server.rsa.crt" key="$HERE/server.rsa.key"
-
-    if [ -s "$crt" ] && [ -s "$key" ]; then
-        ok "已存在 server.rsa.crt / server.rsa.key，跳过"
-        dim "    到期: $(openssl x509 -enddate -noout -in "$crt" 2>/dev/null | cut -d= -f2)"
-        return 0
-    fi
-
-    if ! command -v openssl >/dev/null 2>&1; then
-        bad "没有 openssl，无法生成证书"; return 1
-    fi
-
-    # 证书字段要"像真证书"：自签 CN=localhost + 10 年有效期是扫描器眼里的强特征
-    # （Censys/Shodan 会索引证书字段）。这里用：真实域名做 CN + SAN、397 天（Let's Encrypt 风格）、
-    # 组织字段随机化。
     local cn="localhost"
-    if [ "$ASSUME_YES" = "0" ] && [ -t 0 ]; then
-        printf '  证书 CN（你的域名，回车用 localhost）: '
+
+    if [ "$INTERACTIVE" = "1" ]; then
+        printf '  自签证书 CN（你的域名，回车用 localhost）: '
         read -r ans || true
         [ -n "${ans:-}" ] && cn="$ans"
     fi
+
+    # 自签 CN=localhost + 3650 天是扫描器眼里的强特征；这里用域名 + SAN + 397 天（LE 风格）
     local orgs=("Example Consulting" "Acme Digital" "Nordwind Systems" "Lumen Media" "Blue Harbor Ltd")
     local org="${orgs[$((RANDOM % ${#orgs[@]}))]}"
     local san="DNS:$cn"
@@ -183,23 +259,96 @@ make_cert() {
         san="IP:$cn"
     fi
 
-    if openssl req -x509 -nodes -newkey rsa:2048 -sha256 \
+    if ! openssl req -x509 -nodes -newkey rsa:2048 -sha256 \
             -keyout "$key" -out "$crt" -days 397 \
             -subj "/C=US/ST=California/L=San Francisco/O=$org/OU=IT/CN=$cn" \
             -addext "subjectAltName=$san" \
             -addext "basicConstraints=CA:FALSE" \
             -addext "keyUsage=digitalSignature,keyEncipherment" \
             -addext "extendedKeyUsage=serverAuth" >/dev/null 2>&1; then
-        chmod 600 "$key"
-        ok "生成成功：CN=$cn，有效期 3650 天"
-        dim "    $crt"
-        dim "    $key（权限 600）"
-        # 顺便打印指纹，方便和客户端看到的对比
-        dim "    指纹: $(openssl x509 -noout -fingerprint -sha256 -in "$crt" 2>/dev/null | cut -d= -f2)"
-    else
         bad "openssl 生成失败"; return 1
     fi
+    chmod 600 "$key"
+    install_cert "$crt" "$key" || return 1
     return 0
+}
+
+make_cert() {
+    step "2/3 证书"
+
+    if ! command -v openssl >/dev/null 2>&1; then
+        bad "没有 openssl"; return 1
+    fi
+
+    # 非交互（--yes / --cert=...）优先
+    if [ -n "${CERT_ARG:-}" ] && [ -n "${KEY_ARG:-}" ]; then
+        install_cert "$CERT_ARG" "$KEY_ARG"; return $?
+    fi
+    case "${CERT_ARG:-}" in
+        selfsigned) make_cert_selfsigned; return $? ;;
+    esac
+
+    if [ "$INTERACTIVE" = "0" ]; then
+        # 非交互时：已有证书就沿用，否则自签
+        if [ -s "$HERE/server.rsa.crt" ] && [ -s "$HERE/server.rsa.key" ]; then
+            ok "沿用已有 server.rsa.crt / server.rsa.key"
+            dim "    到期: $(openssl x509 -enddate -noout -in "$HERE/server.rsa.crt" 2>/dev/null | cut -d= -f2)"
+            return 0
+        fi
+        make_cert_selfsigned; return $?
+    fi
+
+    # 交互：列出候选
+    local cands=() i=0
+    while IFS= read -r line; do
+        [ -n "$line" ] && cands+=("$line")
+    done <<EOF
+$(discover_certs)
+EOF
+
+    printf '  证书来源：\n'
+    if [ ${#cands[@]} -gt 0 ]; then
+        for line in "${cands[@]}"; do
+            i=$((i + 1))
+            printf '    %d) %s\n' "$i" "$(printf '%s' "$line" | awk -F'|' '{print $3}')"
+            printf '       %s\n' "$(printf '%s' "$line" | awk -F'|' '{print $1}')"
+        done
+    else
+        dim "    （没有自动找到 acme.sh / certbot 的证书）"
+    fi
+    printf '    %d) 手动输入证书路径\n' "$((i + 1))"
+    printf '    %d) 自签一张（397 天，CN/SAN 用你的域名）\n' "$((i + 2))"
+    printf '  选择 [%d 自签，回车默认]: ' "$((i + 2))"
+    read -r sel || true
+    [ -z "${sel:-}" ] && sel=$((i + 2))
+
+    if [ "$sel" -ge 1 ] 2>/dev/null && [ "$sel" -le "$i" ]; then
+        local pick="${cands[$((sel - 1))]}"
+        local c k
+        c=$(printf '%s' "$pick" | awk -F'|' '{print $1}')
+        k=$(printf '%s' "$pick" | awk -F'|' '{print $2}')
+        install_cert "$c" "$k" || return 1
+        case "$pick" in
+            *acme.sh*|*/.acme.sh/*)
+                printf '\n'; dim "  想让 acme.sh 以后自动续期并直接部署到这里，加一条（一次性）："
+                dim "    acme.sh --install-cert -d <你的域名> \\"
+                dim "      --key-file $HERE/server.rsa.key \\"
+                dim "      --fullchain-file $HERE/server.rsa.crt \\"
+                dim "      --reloadcmd \"systemctl restart adaptix\"" ;;
+        esac
+        return 0
+    fi
+
+    if [ "$sel" = "$((i + 1))" ]; then
+        printf '  证书文件（fullchain / cert）路径: '; read -r cpath || true
+        printf '  私钥文件（key）路径: ';            read -r kpath || true
+        if [ -z "${cpath:-}" ] || [ -z "${kpath:-}" ]; then
+            bad "路径为空"; return 1
+        fi
+        install_cert "$cpath" "$kpath"; return $?
+    fi
+
+    make_cert_selfsigned; return $?
 }
 
 # ============================================================================
@@ -218,7 +367,7 @@ ask_config() {
 
     local new_port="$cur_port" new_pass=""
 
-    if [ "$ASSUME_YES" = "0" ] && [ -t 0 ]; then
+    if [ "$INTERACTIVE" = "1" ]; then
         printf '  Teamserver 监听端口 [当前 %s，回车保持不变]: ' "$cur_port"
         read -r ans || true
         if [ -n "${ans:-}" ]; then
