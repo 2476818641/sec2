@@ -568,6 +568,12 @@ func clangCompilerFor(arch string) string {
 	} else {
 		cands = append(cands, "x86_64-w64-mingw32-clang++")
 	}
+	/* 逃生阀：clang 交叉链接若出问题，启动服务端前 export HELMD_FORCE_GCC=1
+	   即可完全回到 mingw g++（不需要重新编译/部署服务端）。 */
+	if os.Getenv("HELMD_FORCE_GCC") != "" {
+		return ""
+	}
+
 	cands = append(cands, "clang++")
 	for _, c := range cands {
 		if _, err := exec.LookPath(c); err == nil {
