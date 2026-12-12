@@ -815,19 +815,29 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 		/* Linux 上 Debian 的 clang 交叉到 mingw 时：
 		   ① 默认用宿主 ld，且不带 mingw 的库搜索路径 -> "cannot find -lkernel32"；
 		   ② 用 -fuse-ld=lld 又会挑到 /usr/bin/ld.lld（ELF lld），读 COFF 时报
-		      "unknown file type"。
-		   正解：显式指定 mingw 自己的 ld（binutils-mingw-w64 提供），并给出 bin/lib 目录。
+		      "unknown file type"；
+		   ③ 只给 /usr/<triple>/lib 还不够：libstdc++/libgcc/libgcc_s 在 gcc 自己的
+		      版本目录 /usr/lib/gcc/<triple>/<ver>-posix 里 -> "cannot find -lstdc++"。
+		   正解：-B 指到 mingw bin、-fuse-ld 指到 mingw 的 ld、两处 -L 都加上。
 		   Windows(msys2) 自带正确工具链，不需要这些。 */
 		if runtime.GOOS == "linux" {
+			triple := "x86_64-w64-mingw32"
 			if generateConfig.Arch == "x86" {
-				lFlags += " -B/usr/i686-w64-mingw32/bin"
-				lFlags += " -fuse-ld=/usr/bin/i686-w64-mingw32-ld"
-				postLibs += " -L/usr/i686-w64-mingw32/lib"
-			} else {
-				lFlags += " -B/usr/x86_64-w64-mingw32/bin"
-				lFlags += " -fuse-ld=/usr/bin/x86_64-w64-mingw32-ld"
-				postLibs += " -L/usr/x86_64-w64-mingw32/lib"
+				triple = "i686-w64-mingw32"
 			}
+			lFlags += " -B/usr/" + triple + "/bin"
+			lFlags += " -fuse-ld=/usr/bin/" + triple + "-ld"
+			postLibs += " -L/usr/" + triple + "/lib"
+
+			/* gcc 运行时库目录带版本号，按目录动态找（取最后一个，通常是最高版本） */
+			if gccDirs, err := filepath.Glob("/usr/lib/gcc/" + triple + "/*"); err == nil && len(gccDirs) > 0 {
+				libDir := gccDirs[len(gccDirs)-1]
+				if st, err := os.Stat(libDir); err == nil && st.IsDir() {
+					postLibs += " -L" + libDir
+				}
+			}
+			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
+				fmt.Sprintf("clang cross link: triple=%s", triple))
 		}
 	}
 
