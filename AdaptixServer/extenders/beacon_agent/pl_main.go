@@ -741,6 +741,10 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 					/* clang64 的 libc++/libunwind/winpthread 必须静态链，否则目标机报 STATUS_DLL_NOT_FOUND
 					   （本地实测踩到 0xC0000135）；同时关掉 -masm 差异带来的告警。 */
 					lFlags += " -static -static-libstdc++"
+					/* 交叉 clang --target=mingw 不像 gcc 驱动那样自动带上 mingw 的导入库：
+					   Evasion.cpp / bloat.cpp 是本案里第一处静态 Win32 导入，缺库就报
+					   undefined reference to __imp_CreateThread / MessageBoxA 之类。这里显式补全。 */
+					postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
 				}
 				lFlags += " -Wl,-e,_WinMain@16"
 			} else {
