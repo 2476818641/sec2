@@ -747,6 +747,9 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 
 	useClang := false
 	clangTarget := ""
+	/* 链接器恒用 mingw g++：它能正确处理 mingw 的 CRT / libstdc++ / winpthread 顺序。
+	   clang 只用来编代码对象——代码骨架才是签名层面要换的东西，链接交给 gcc 驱动最稳。 */
+	Linker := ""
 
 	/// START CODE HERE
 
@@ -846,8 +849,15 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 			}
 		}
 	}
+	/* 链接一律走 mingw g++：它自带正确的 CRT / libstdc++ / winpthread 解析顺序；
+	   clang 只负责编代码对象（骨架换掉就够了，链接交给 gcc 驱动最稳）。 */
+	if generateConfig.Arch == "x86" {
+		Linker = "i686-w64-mingw32-g++"
+	} else {
+		Linker = "x86_64-w64-mingw32-g++"
+	}
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
-		fmt.Sprintf("Compiler: %s (clang=%v)", Compiler, useClang))
+		fmt.Sprintf("Compiler: %s (clang=%v) → Linker: %s", Compiler, useClang, Linker))
 
 	/* gcc 版能上线，但 MSE / 卡巴 / IKARUS 的 AdaptixC2 家族特征会命中（沙盒实测 5/28 vs 1/28）。
 	   默认只告警；设 HELMD_STRICT_CLANG=1 则直接失败，避免"以为拿到 clang 版其实是 gcc 版"。 */
@@ -977,13 +987,9 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, fmt.Sprintf("Output format: %s, Filename: %s", generateConfig.Format, Filename))
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "Linking payload...")
 
-	/* clang 交叉编译的收尾参数（对所有输出格式生效，与 IAT Hiding / 架构无关）。
-	   具体路径由 clangCrossFlags 探测（Debian / Ubuntu / Arch / Fedora / msys2 布局不同），
-	   探不到就由上层回落到 mingw g++，不会留下一个编不过的构建。 */
-	if useClang {
-		/* 链接阶段也必须带 --target：clangTarget 原先只加进 cFlags（编译），
-		   链接命令没带 -> clang 按宿主 ELF 目标调链接器，mingw 的 ld 收到
-		   "-m elf_x86_64"，报 unrecognised emulation mode（Supported: i386pep i386pe）。 */
+	/* 链接参数：全部交给 mingw g++ 驱动（CRT / libstdc++ / winpthread 的解析顺序它最清楚）。
+	   只有当 Linker 仍是 clang 时才需要手工补 --target 与 mingw 库路径；当前恒为 g++，故无需。 */
+	if strings.HasPrefix(filepath.Base(Linker), "clang") {
 		lFlags += " -static -static-libstdc++" + clangTarget
 		crossL, crossP, crossInfo := clangCrossFlags(generateConfig.Arch)
 		lFlags += crossL
@@ -1001,7 +1007,7 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	}
 	buildArgs = append(buildArgs, "-o", buildPath)
 
-	err = Ts.TsAgentBuildExecute(profile.BuilderId, currentDir, Compiler, buildArgs...)
+	err = Ts.TsAgentBuildExecute(profile.BuilderId, currentDir, Linker, buildArgs...)
 	if err != nil {
 		_ = os.RemoveAll(tempDir)
 		return nil, "", err
