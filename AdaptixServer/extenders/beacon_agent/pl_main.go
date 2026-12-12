@@ -812,18 +812,22 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 		lFlags += " -static -static-libstdc++"
 		postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
 
-		/* Linux 上 Debian 的 clang 交叉到 mingw 时：默认用的是宿主 ld，且不带 mingw 的库搜索路径，
-		   于是报 "cannot find -lkernel32"。修法：显式给 mingw 的 bin/lib 目录，并改用 lld 链接
-		   （apt install lld 即可）。Windows(msys2) 自带正确路径，不需要这些。 */
+		/* Linux 上 Debian 的 clang 交叉到 mingw 时：
+		   ① 默认用宿主 ld，且不带 mingw 的库搜索路径 -> "cannot find -lkernel32"；
+		   ② 用 -fuse-ld=lld 又会挑到 /usr/bin/ld.lld（ELF lld），读 COFF 时报
+		      "unknown file type"。
+		   正解：显式指定 mingw 自己的 ld（binutils-mingw-w64 提供），并给出 bin/lib 目录。
+		   Windows(msys2) 自带正确工具链，不需要这些。 */
 		if runtime.GOOS == "linux" {
 			if generateConfig.Arch == "x86" {
 				lFlags += " -B/usr/i686-w64-mingw32/bin"
+				lFlags += " -fuse-ld=/usr/bin/i686-w64-mingw32-ld"
 				postLibs += " -L/usr/i686-w64-mingw32/lib"
 			} else {
 				lFlags += " -B/usr/x86_64-w64-mingw32/bin"
+				lFlags += " -fuse-ld=/usr/bin/x86_64-w64-mingw32-ld"
 				postLibs += " -L/usr/x86_64-w64-mingw32/lib"
 			}
-			lFlags += " -fuse-ld=lld"
 		}
 	}
 
