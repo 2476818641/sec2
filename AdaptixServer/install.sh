@@ -176,34 +176,13 @@ cert_key_match() {
     [ -n "$a" ] && [ "$a" = "$b" ]
 }
 
-# 列出机器上能自动找到的证书，每行：cert|key|描述
-discover_certs() {
-    local d dd name
-    # 1) acme.sh（ECC 与 RSA 两种目录布局）
-    local seen_dirs=" "
-    for base in /root/.acme.sh "$HOME/.acme.sh" /etc/acme.sh; do
-        [ -d "$base" ] || continue
-        for dd in "$base"/*; do
-            [ -d "$dd" ] || continue
-            case "$seen_dirs" in *" $dd "*) continue ;; esac
-            seen_dirs="$seen_dirs$dd "
-            name=$(basename "$dd")
-            if [ -f "$dd/fullchain.cer" ] && [ -f "$dd/$name.key" ]; then
-                printf '%s|%s|acme.sh %s\n' "$dd/fullchain.cer" "$dd/$name.key" "$name"
-            elif [ -f "$dd/fullchain.cer" ] && [ -f "$dd/${name%_ecc}.key" ]; then
-                printf '%s|%s|acme.sh %s\n' "$dd/fullchain.cer" "$dd/${name%_ecc}.key" "$name"
-            fi
-        done
-    done
-    # 2) certbot / Let's Encrypt
-    for d in /etc/letsencrypt/live/*; do
-        [ -f "$d/fullchain.pem" ] || continue
-        printf '%s|%s|Let'"'"'s Encrypt %s\n' "$d/fullchain.pem" "$d/privkey.pem" "$(basename "$d")"
-    done
-    # 3) 当前目录里已有的
-    [ -s "$HERE/server.rsa.crt" ] && [ -s "$HERE/server.rsa.key" ] && \
-        printf '%s|%s|本地 server.rsa（已有）\n' "$HERE/server.rsa.crt" "$HERE/server.rsa.key"
-    return 0
+# 打印一张证书的摘要（主体/有效期/SAN/指纹）
+cert_summary() {
+    local c="$1"
+    dim "    主体: $(openssl x509 -noout -subject -in "$c" 2>/dev/null | sed 's/^subject=//')"
+    dim "    生效: $(openssl x509 -noout -startdate -in "$c" 2>/dev/null | cut -d= -f2)  →  到期: $(openssl x509 -noout -enddate -in "$c" 2>/dev/null | cut -d= -f2)"
+    dim "    SAN : $(openssl x509 -noout -ext subjectAltName -in "$c" 2>/dev/null | tail -1 | sed 's/^ *//')"
+    dim "    指纹: $(openssl x509 -noout -fingerprint -sha256 -in "$c" 2>/dev/null | cut -d= -f2)"
 }
 
 # 把证书装到服务端目录并写进 profile.yaml
@@ -211,17 +190,21 @@ install_cert() {
     local src_crt="$1" src_key="$2"
     local dst_crt="$HERE/server.rsa.crt" dst_key="$HERE/server.rsa.key"
 
+    if [ ! -s "$src_crt" ]; then bad "证书文件不存在或为空: $src_crt"; return 1; fi
+    if [ ! -s "$src_key" ]; then bad "私钥文件不存在或为空: $src_key"; return 1; fi
     if ! cert_key_match "$src_crt" "$src_key"; then
         bad "证书与私钥不配对：$src_crt / $src_key"; return 1
     fi
 
-    if [ "$(readlink -f "$src_crt")" != "$(readlink -f "$dst_crt" 2>/dev/null || echo)" ]; then
+    if [ "$(readlink -f "$src_crt" 2>/dev/null)" != "$(readlink -f "$dst_crt" 2>/dev/null)" ]; then
         cp -f "$src_crt" "$dst_crt"
+    fi
+    if [ "$(readlink -f "$src_key" 2>/dev/null)" != "$(readlink -f "$dst_key" 2>/dev/null)" ]; then
         cp -f "$src_key" "$dst_key"
     fi
     chmod 644 "$dst_crt"; chmod 600 "$dst_key"
 
-    # profile.yaml 里指向新文件（用 python3 正则替换，保持其它内容不动）
+    # profile.yaml 里指向新文件
     if [ -f "$PROFILE" ]; then
         python3 - "$PROFILE" <<'PY'
 import re, sys
@@ -234,13 +217,12 @@ PY
     fi
 
     ok "证书已就位：$dst_crt / $dst_key（key 权限 600）"
-    dim "    主体: $(openssl x509 -noout -subject -in "$dst_crt" 2>/dev/null | sed 's/^subject=//')"
-    dim "    生效: $(openssl x509 -noout -startdate -in "$dst_crt" 2>/dev/null | cut -d= -f2)  →  到期: $(openssl x509 -noout -enddate -in "$dst_crt" 2>/dev/null | cut -d= -f2)"
-    dim "    SAN : $(openssl x509 -noout -ext subjectAltName -in "$dst_crt" 2>/dev/null | tail -1 | sed 's/^ *//')"
-    dim "    指纹: $(openssl x509 -noout -fingerprint -sha256 -in "$dst_crt" 2>/dev/null | cut -d= -f2)"
+    cert_summary "$dst_crt"
+    CERT_INSTALLED=1
     return 0
 }
 
+# 自签：CN/SAN 用域名，397 天（接近 Let's Encrypt 风格），组织字段随机
 make_cert_selfsigned() {
     local crt="$HERE/server.rsa.crt" key="$HERE/server.rsa.key"
     local cn="localhost"
@@ -251,13 +233,10 @@ make_cert_selfsigned() {
         [ -n "${ans:-}" ] && cn="$ans"
     fi
 
-    # 自签 CN=localhost + 3650 天是扫描器眼里的强特征；这里用域名 + SAN + 397 天（LE 风格）
     local orgs=("Example Consulting" "Acme Digital" "Nordwind Systems" "Lumen Media" "Blue Harbor Ltd")
     local org="${orgs[$((RANDOM % ${#orgs[@]}))]}"
     local san="DNS:$cn"
-    if printf '%s' "$cn" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
-        san="IP:$cn"
-    fi
+    printf '%s' "$cn" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && san="IP:$cn"
 
     if ! openssl req -x509 -nodes -newkey rsa:2048 -sha256 \
             -keyout "$key" -out "$crt" -days 397 \
@@ -277,80 +256,55 @@ make_cert() {
     step "2/3 证书"
 
     if ! command -v openssl >/dev/null 2>&1; then
-        bad "没有 openssl"; return 1
+        bad "没有 openssl（apt install openssl）"; return 1
     fi
 
-    # 非交互（--yes / --cert=...）优先
+    # 非交互/参数指定优先
     if [ -n "${CERT_ARG:-}" ] && [ -n "${KEY_ARG:-}" ]; then
         install_cert "$CERT_ARG" "$KEY_ARG"; return $?
     fi
-    case "${CERT_ARG:-}" in
-        selfsigned) make_cert_selfsigned; return $? ;;
-    esac
+    if [ "${CERT_ARG:-}" = "selfsigned" ]; then
+        make_cert_selfsigned; return $?
+    fi
 
     if [ "$INTERACTIVE" = "0" ]; then
-        # 非交互时：已有证书就沿用，否则自签
         if [ -s "$HERE/server.rsa.crt" ] && [ -s "$HERE/server.rsa.key" ]; then
-            ok "沿用已有 server.rsa.crt / server.rsa.key"
-            dim "    到期: $(openssl x509 -enddate -noout -in "$HERE/server.rsa.crt" 2>/dev/null | cut -d= -f2)"
+            ok "沿用已有的 server.rsa.crt / server.rsa.key"
+            cert_summary "$HERE/server.rsa.crt"
             return 0
         fi
         make_cert_selfsigned; return $?
     fi
 
-    # 交互：列出候选
-    local cands=() i=0
-    while IFS= read -r line; do
-        [ -n "$line" ] && cands+=("$line")
-    done <<EOF
-$(discover_certs)
-EOF
-
     printf '  证书来源：\n'
-    if [ ${#cands[@]} -gt 0 ]; then
-        for line in "${cands[@]}"; do
-            i=$((i + 1))
-            printf '    %d) %s\n' "$i" "$(printf '%s' "$line" | awk -F'|' '{print $3}')"
-            printf '       %s\n' "$(printf '%s' "$line" | awk -F'|' '{print $1}')"
-        done
-    else
-        dim "    （没有自动找到 acme.sh / certbot 的证书）"
-    fi
-    printf '    %d) 手动输入证书路径\n' "$((i + 1))"
-    printf '    %d) 自签一张（397 天，CN/SAN 用你的域名）\n' "$((i + 2))"
-    printf '  选择 [%d 自签，回车默认]: ' "$((i + 2))"
+    printf '    1) 使用已有证书（输入 .cer/.crt 与 .key 的路径）\n'
+    printf '    2) 自签一张（397 天，CN/SAN 用你的域名）\n'
+    printf '  选择 [1 已有证书，回车默认]: '
     read -r sel || true
-    [ -z "${sel:-}" ] && sel=$((i + 2))
+    [ -z "${sel:-}" ] && sel=1
 
-    if [ "$sel" -ge 1 ] 2>/dev/null && [ "$sel" -le "$i" ]; then
-        local pick="${cands[$((sel - 1))]}"
-        local c k
-        c=$(printf '%s' "$pick" | awk -F'|' '{print $1}')
-        k=$(printf '%s' "$pick" | awk -F'|' '{print $2}')
-        install_cert "$c" "$k" || return 1
-        case "$pick" in
-            *acme.sh*|*/.acme.sh/*)
-                printf '\n'; dim "  想让 acme.sh 以后自动续期并直接部署到这里，加一条（一次性）："
-                dim "    acme.sh --install-cert -d <你的域名> \\"
-                dim "      --key-file $HERE/server.rsa.key \\"
-                dim "      --fullchain-file $HERE/server.rsa.crt \\"
-                dim "      --reloadcmd \"systemctl restart adaptix\"" ;;
-        esac
-        return 0
-    fi
-
-    if [ "$sel" = "$((i + 1))" ]; then
-        printf '  证书文件（fullchain / cert）路径: '; read -r cpath || true
-        printf '  私钥文件（key）路径: ';            read -r kpath || true
-        if [ -z "${cpath:-}" ] || [ -z "${kpath:-}" ]; then
-            bad "路径为空"; return 1
+    if [ "$sel" = "1" ]; then
+        local cpath kpath
+        printf '  证书文件路径（.cer / .crt / fullchain，例：/root/.acme.sh/1q.l.cd_ecc/fullchain.cer）: '
+        read -r cpath || true
+        printf '  私钥文件路径（.key，例：/root/.acme.sh/1q.l.cd_ecc/1q.l.cd.key）: '
+        read -r kpath || true
+        printf '  去掉可能存在的引号/空格: '
+        cpath=$(printf '%s' "${cpath:-}" | sed 's/^["'\'']//; s/["'\'']$//; s/^ *//; s/ *$//')
+        kpath=$(printf '%s' "${kpath:-}" | sed 's/^["'\'']//; s/["'\'']$//; s/^ *//; s/ *$//')
+        if [ -z "$cpath" ] || [ -z "$kpath" ]; then
+            bad "路径不能为空"; return 1
         fi
-        install_cert "$cpath" "$kpath"; return $?
+        install_cert "$cpath" "$kpath" || return 1
+        dim ""
+        dim "  以后证书续期后，让 Adaptix 生效有两种方式："
+        dim "    · 手动：systemctl restart adaptix（若已装成服务）或重新运行本脚本"
+        dim "    · 自动：acme.sh --install-cert -d <域名> --key-file $HERE/server.rsa.key --fullchain-file $HERE/server.rsa.crt --reloadcmd \"systemctl restart adaptix\""
+        return 0
     fi
 
     make_cert_selfsigned; return $?
 }
-
 # ============================================================================
 # 第 3 步：交互配置（监听端口 + 密码）
 # ============================================================================
@@ -407,10 +361,126 @@ if 'server.rsa.key' not in s:
 open(path, 'w', encoding='utf-8').write(s)
 PY
 
-    ok "已写入 profile.yaml（备份: $(basename "$PROFILE".bak.* 2>/dev/null | tail -1)）"
+    local bak; bak=$(ls -1t "$PROFILE".bak.* 2>/dev/null | head -1)
+    ok "已写入 profile.yaml（备份: ${bak:-无}）"
     dim "    port: $new_port"
     dim "    only_password: true"
     if [ -n "$new_pass" ]; then dim "    password: 已更新"; else dim "    password: 未改动"; fi
+    return 0
+}
+
+# ============================================================================
+# 附加：注册为 systemd 服务（开机自启）+ 证书更新后自动重启
+# ============================================================================
+install_service() {
+    step "附加：systemd 服务"
+    local unit=/etc/systemd/system/adaptix.service
+    local do_svc=0 do_watch=0
+
+    if [ "$INTERACTIVE" = "1" ]; then
+        printf '  是否注册为 systemd 服务（开机自启、崩溃自动拉起）？[y/N]: '
+        read -r ans || true
+        case "${ans:-}" in y|Y|yes|YES) do_svc=1 ;; esac
+        if [ "$do_svc" = "1" ]; then
+            printf '  证书文件变化时自动重启（配合 acme 续期）？[Y/n]: '
+            read -r ans || true
+            case "${ans:-}" in ""|y|Y|yes|YES) do_watch=1 ;; esac
+        fi
+    fi
+
+    if [ "$do_svc" = "0" ]; then
+        dim "  未注册服务。以后需要时按下面模板手写（或再跑一次本脚本选 y）："
+        dim "    /etc/systemd/system/adaptix.service"
+        dim "      [Unit]"
+        dim "      Description=Adaptix Teamserver"
+        dim "      After=network-online.target"
+        dim "      [Service]"
+        dim "      Type=simple"
+        dim "      WorkingDirectory=$HERE"
+        dim "      ExecStart=$HERE/adaptixserver -profile profile.yaml"
+        dim "      Restart=on-failure"
+        dim "      RestartSec=5"
+        dim "      LimitNOFILE=65535"
+        dim "      [Install]"
+        dim "      WantedBy=multi-user.target"
+        dim "    然后：systemctl daemon-reload && systemctl enable --now adaptix"
+        return 0
+    fi
+
+    if [ "$(id -u)" != "0" ]; then
+        bad "注册服务需要 root（sudo ./install.sh）"; return 1
+    fi
+    if ! command -v systemctl >/dev/null 2>&1; then
+        bad "没有 systemctl（不是 systemd 系统？）"; return 1
+    fi
+
+    cat > "$unit" <<EOF
+[Unit]
+Description=Adaptix Teamserver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$HERE
+ExecStart=$HERE/adaptixserver -profile profile.yaml
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65535
+StandardOutput=journal
+StandardError=journal
+# 证书续期后生效的两种做法：
+#   1) acme.sh --install-cert ... --reloadcmd "systemctl restart adaptix"
+#   2) 启用 adaptix-cert.path（监听 server.rsa.crt 变化）
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    ok "已写入 $unit"
+
+    if [ "$do_watch" = "1" ]; then
+        cat > /etc/systemd/system/adaptix-cert.path <<EOF
+[Unit]
+Description=Watch Adaptix TLS certificate changes
+
+[Path]
+PathChanged=$HERE/server.rsa.crt
+PathChanged=$HERE/server.rsa.key
+Unit=adaptix-cert.service
+
+[Install]
+WantedBy=paths.target
+EOF
+        cat > /etc/systemd/system/adaptix-cert.service <<'EOF2'
+[Unit]
+Description=Restart Adaptix after TLS certificate update
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart adaptix.service
+EOF2
+        ok "已写入 adaptix-cert.path / adaptix-cert.service（证书变化 → 自动重启）"
+    fi
+
+    systemctl daemon-reload 2>/dev/null || true
+    if systemctl enable adaptix.service >/dev/null 2>&1; then
+        ok "已设为开机自启（systemctl enable adaptix）"
+    else
+        bad "enable 失败，手动执行：systemctl enable adaptix"
+    fi
+    if [ "$do_watch" = "1" ]; then
+        systemctl enable --now adaptix-cert.path >/dev/null 2>&1 \
+            && ok "已启用证书监听（adaptix-cert.path）" \
+            || dim "    证书监听未启用：systemctl enable --now adaptix-cert.path"
+    fi
+
+    pkill -f "$HERE/adaptixserver -profile" >/dev/null 2>&1 && dim "    已停掉手动运行的实例（避免端口冲突）"
+    if systemctl restart adaptix.service >/dev/null 2>&1; then
+        ok "服务已启动：systemctl status adaptix / journalctl -u adaptix -f"
+        SVC_INSTALLED=1
+    else
+        bad "启动失败，看日志：journalctl -u adaptix -n 50 --no-pager"
+    fi
     return 0
 }
 
@@ -485,7 +555,15 @@ main() {
     make_cert || exit 1
     ask_config || exit 1
     check_exposure
+    install_service
 
+    if [ "${SVC_INSTALLED:-0}" = "1" ]; then
+        printf '\n%s已作为 systemd 服务运行。常用命令：%s\n' "$C_DIM" "$C_Z"
+        printf '  systemctl status adaptix      # 状态\n'
+        printf '  journalctl -u adaptix -f      # 日志\n'
+        printf '  systemctl restart adaptix     # 证书更新/改配置后重启\n'
+        exit 0
+    fi
     if [ "$NO_START" = "1" ]; then
         printf '\n%s配置完成。启动：%s./adaptixserver -profile profile.yaml\n' "$C_DIM" "$C_Z"
         exit 0
