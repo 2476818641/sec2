@@ -1,10 +1,18 @@
 #pragma once
 
-#define HASH_LIB_NTDLL              0x19a59ec
-#define HASH_LIB_KERNEL32           0x7b348614
-#define HASH_LIB_IPHLPAPI           0x2d288345
-#define HASH_LIB_ADVAPI32           0x721421e8
-#define HASH_LIB_MSVCRT             0xb707534d
+#ifndef DJB2_SEED
+#define DJB2_SEED 1572u
+#endif
+#ifndef STR_XOR_KEY
+#define STR_XOR_KEY 0x5fu
+#endif
+
+
+#define HASH_LIB_NTDLL                              0x19a59ec
+#define HASH_LIB_KERNEL32                           0x7b348614
+#define HASH_LIB_IPHLPAPI                           0x2d288345
+#define HASH_LIB_ADVAPI32                           0x721421e8
+#define HASH_LIB_MSVCRT                             0xb707534d
 
 
 //ntdll
@@ -86,11 +94,8 @@
 #define HASH_FUNC_RTLCAPTURECONTEXT                  0x626d2e2f
 #define HASH_FUNC_SETCURRENTDIRECTORYA               0x2e1c9789
 #define HASH_FUNC_SETEVENT                           0xe26f0832
-#define HASH_FUNC_TRYENTERCRITICALSECTION             0x5181e9e1
-#define HASH_FUNC_RESETEVENT                         0x455f5749
 #define HASH_FUNC_SETNAMEDPIPEHANDLESTATE            0x89e25d30
 #define HASH_FUNC_SLEEP                              0x5b4b729d
-#define HASH_FUNC_VIRTUALPROTECT                     0x21d6b92c
 #define HASH_FUNC_VIRTUALALLOC                       0x63ce6376
 #define HASH_FUNC_VIRTUALFREE                        0xbd37a32d
 #define HASH_FUNC_WAITFORSINGLEOBJECT                0x471fd0f9
@@ -114,12 +119,9 @@
 #define HASH_FUNC_SETSECURITYDESCRIPTORDACL          0x37dc047b
 #define HASH_FUNC_DUPLICATETOKENEX                   0xa7ab369d
 #define HASH_FUNC_CREATEPROCESSASUSERA               0x4cb03b6b
-#define HASH_FUNC_CREATEPROCESSWITHTOKENW            0x231cf52b
 
 // msvcrt
-#if defined(DEBUG)
 #define HASH_FUNC_PRINTF                             0xbe293817
-#endif
 #define HASH_FUNC_VSNPRINTF                          0xc4e4280e
 #define HASH_FUNC__SNPRINTF                          0x4db600f7
 
@@ -162,7 +164,6 @@
 #define HASH_FUNC_BEACONREGISTERTHREADCALLBACK       0x6db87516
 #define HASH_FUNC_BEACONUNREGISTERTHREADCALLBACK     0x816703d9
 #define HASH_FUNC_BEACONWAKEUP                       0xf3334cb9
-#define HASH_FUNC_BEACONGETSTOPJOBEVENT              0x0848788f
 
 // wininet
 #define HASH_FUNC_INTERNETOPENA                      0x4c383c80
@@ -197,3 +198,19 @@
 #define HASH_FUNC_LISTEN                             0xb4374c73
 #define HASH_FUNC_RECVFROM                           0xcfb09288
 #define HASH_FUNC_SENDTO                             0xc44006d1
+#define HASH_FUNC_CREATEPROCESSWITHTOKENW            0x231cf52b
+#define HASH_FUNC_RESETEVENT                         0x455f5749
+#define HASH_FUNC_TRYENTERCRITICALSECTION            0x5181e9e1
+#define HASH_FUNC_VIRTUALPROTECT                     0x21d6b92c
+#define HASH_FUNC_BEACONGETSTOPJOBEVENT              0x848788f
+#define HASH_FUNC_BCRYPTOPENALGORITHMPROVIDER        0x2f92963c
+#define HASH_FUNC_BCRYPTCLOSEALGORITHMPROVIDER       0x4308c800
+#define HASH_FUNC_BCRYPTSETPROPERTY                  0x87651269
+#define HASH_FUNC_BCRYPTGENERATESYMMETRICKEY         0xf61d0da9
+#define HASH_FUNC_BCRYPTDESTROYKEY                   0xf020386b
+#define HASH_FUNC_BCRYPTENCRYPT                      0xddff527d
+#define HASH_FUNC_BCRYPTDECRYPT                      0x7c06a813
+#define HASH_FUNC_BCRYPTGENRANDOM                    0x42d34df3
+#define HASH_FUNC_ETWEVENTWRITE                      0xfd85c001
+#define HASH_FUNC_AMSISCANBUFFER                     0xf433394d
+

@@ -104,14 +104,14 @@ static int CngInitOnce(void)
 	if (!hBcrypt)
 		return 0;
 
-	fnOpen        = (pfnBCryptOpenAlgorithmProvider)  GetSymbolAddress(hBcrypt, 0x2F92963Cu);
-	fnClose       = (pfnBCryptCloseAlgorithmProvider) GetSymbolAddress(hBcrypt, 0x4308C800u);
-	fnSetProperty = (pfnBCryptSetProperty)            GetSymbolAddress(hBcrypt, 0x87651269u);
-	fnGenKey      = (pfnBCryptGenerateSymmetricKey)   GetSymbolAddress(hBcrypt, 0xF61D0DA9u);
-	fnDestroyKey  = (pfnBCryptDestroyKey)             GetSymbolAddress(hBcrypt, 0xF020386Bu);
-	fnEncrypt     = (pfnBCryptEncrypt)                GetSymbolAddress(hBcrypt, 0xDDFF527Du);
-	fnDecrypt     = (pfnBCryptDecrypt)                GetSymbolAddress(hBcrypt, 0x7C06A813u);
-	fnGenRandom   = (pfnBCryptGenRandom)              GetSymbolAddress(hBcrypt, 0x42D34DF3u);
+	fnOpen        = (pfnBCryptOpenAlgorithmProvider)  GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTOPENALGORITHMPROVIDER);
+	fnClose       = (pfnBCryptCloseAlgorithmProvider) GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTCLOSEALGORITHMPROVIDER);
+	fnSetProperty = (pfnBCryptSetProperty)            GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTSETPROPERTY);
+	fnGenKey      = (pfnBCryptGenerateSymmetricKey)   GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTGENERATESYMMETRICKEY);
+	fnDestroyKey  = (pfnBCryptDestroyKey)             GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTDESTROYKEY);
+	fnEncrypt     = (pfnBCryptEncrypt)                GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTENCRYPT);
+	fnDecrypt     = (pfnBCryptDecrypt)                GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTDECRYPT);
+	fnGenRandom   = (pfnBCryptGenRandom)              GetSymbolAddress(hBcrypt, HASH_FUNC_BCRYPTGENRANDOM);
 
 	if (!fnOpen || !fnSetProperty || !fnGenKey || !fnDestroyKey || !fnEncrypt || !fnDecrypt)
 		return 0;

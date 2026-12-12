@@ -1,3 +1,6 @@
+// 必须在最前面：DJB2_SEED / STR_XOR_KEY 由生成的 ApiDefines.h 决定
+#include "ApiDefines.h"
+
 #include "ProcLoader.h"
 #include "ApiLoader.h"
 #include "utils.h"

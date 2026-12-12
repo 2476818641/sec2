@@ -223,11 +223,37 @@ bind
 listen
 recvfrom
 sendto
+CreateProcessWithTokenW
+ResetEvent
+TryEnterCriticalSection
+VirtualProtect
+BeaconGetStopJobEvent
+BCryptOpenAlgorithmProvider
+BCryptCloseAlgorithmProvider
+BCryptSetProperty
+BCryptGenerateSymmetricKey
+BCryptDestroyKey
+BCryptEncrypt
+BCryptDecrypt
+BCryptGenRandom
+EtwEventWrite
+AmsiScanBuffer
 """
 
 ##############################################
 
 print('#pragma once')
+print()
+# 让 Djb2A 的种子与 HdChrA 的异或键跟本文件一起走：
+# ProcLoader.cpp / ApiLoader.cpp 里的 #ifndef 会优先采用这里的值，
+# 这样"重新生成 ApiDefines.h"就能整份换掉 API 哈希与隐藏字符串常量，无需额外编译开关。
+print('#ifndef DJB2_SEED')
+print('#define DJB2_SEED %du' % DJB2_SEED)
+print('#endif')
+print('#ifndef STR_XOR_KEY')
+print('#define STR_XOR_KEY 0x%02xu' % ((DJB2_SEED * 37 + 0x2b) & 0xFF))
+print('#endif')
+print()
 
 for f in libs.split('\n'):
     if len(f) == 0:
@@ -235,7 +261,9 @@ for f in libs.split('\n'):
     elif f[:2]=='//':
         continue
     else:
-        print('#define HASH_LIB_%s%s0x%x' % ( f.upper().split(".")[0], (35-len(f))*" ", djb2w(f) ) )
+        # f 是 \x00 转义的宽字符串，先还原成普通名字再拼宏名
+        libname = f.replace('\x00','').split('.')[0].upper()
+        print('#define HASH_LIB_%s%s0x%x' % ( libname, (35-len(libname))*' ', djb2w(f) ) )
 
 for f in functions.split('\n'):
     if len(f) == 0:

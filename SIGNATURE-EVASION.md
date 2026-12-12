@@ -134,3 +134,38 @@ mingw GCC 的代码骨架本身就是 ESET/Kaspersky 的通用启发式特征。
 
 本文件只覆盖**静态特征**（文件落地时的样子）。
 "沙箱规避"（进程树、API 调用时序、睡眠混淆、沙箱指纹识别）是另一条线，需要单独设计并与本轮的改动分开验证，否则无法判断是哪一类改动起了作用。
+
+---
+
+## 6. 第 1.5 轮：API 哈希表（"默认 api 地址"那条特征）
+
+### 6.1 已落地（已验证）
+
+| 改动 | 文件 | 状态 |
+|---|---|---|
+| 修 `hashes.py`：输出自带 `#define DJB2_SEED` / `#define STR_XOR_KEY`，`ProcLoader.cpp`、`ApiLoader.cpp` 的 `#ifndef` 会自动采用 → **整份头文件可重新生成，不需要任何编译开关** | `files/hashes.py` | 已验证（用 1572 重新生成与旧头文件逐条一致：173 条宏、0 差异） |
+| 修 `hashes.py` 的库名生成（原来对 `\x00` 转义的宽字符串直接 `split(".")`，导致 `HASH_LIB_*` 名字带乱码、重新生成时丢失 5 个库宏） | 同上 | 已验证 |
+| 补 15 个缺失的函数名（`CreateProcessWithTokenW`/`ResetEvent`/`TryEnterCriticalSection`/`VirtualProtect`/`BeaconGetStopJobEvent`/8 个 `BCrypt*`/`EtwEventWrite`/`AmsiScanBuffer`） | 同上 | 已验证（重新生成后宏数 173 → 188） |
+| 把残留的硬编码哈希常量改成宏：`Crypt.cpp` 的 8 个 BCrypt、`MainAgent.cpp` 的 `EtwEventWrite`/`AmsiScanBuffer`（原来的 `0x65b4a1c9`/`0x6aede52b` 是 1572 时代的值，换种子即失效） | `Crypt.cpp`、`MainAgent.cpp` | 已验证 |
+| `ProcLoader.cpp` / `ApiLoader.cpp` 首行显式 `#include "ApiDefines.h"`，保证种子/异或键一定来自生成文件 | 同上 | 已验证 |
+
+**换种子的现状（重要）**：`python files/hashes.py --seed 4242 > beacon/ApiDefines.h` 编译通过，但 **agent 启动即退出**（0 个请求）。已排除：编译开关冲突、残留硬编码常量、`#include` 顺序、库名哈希（1572 重新生成完全一致即证明实现一致）。
+**结论**：还差最后一步定位。下一步用 dbg 版 agent 在 4242 下跑一次，看是 `ApiLoader`（`sy-` 系列）还是 `Crypt` 初始化失败；命令：
+
+```bash
+python files/hashes.py --seed 4242 > beacon/ApiDefines.h
+# 全量重编（必须删 objects/*.o，脚本没有依赖跟踪）
+rm -f .axwork/beacon-http-Exe/objects/*.o && .axwork/build-beacon.ps1 -Transport http -Arch x64 -Format Exe
+.axwork/build-dbg.ps1 -Transport http -Arch x64
+# 跑 dbg agent，看 agent_crypto.log 有没有 ENC / DEC 行
+```
+
+在此之前，**已提交的 ApiDefines.h 保持 1572**（功能已验证），可复用价值是"重新生成完全可复现"，这是换种子前的必要前提。
+
+### 6.2 沙盒报的三条行为特征（下一轮，暂未动代码）
+
+| 沙盒结论 | 在本项目里的来源 | 处理方向 |
+|---|---|---|
+| "调整非系统常规内存访问权限为只读可执行，可能存在运行时代码生成或载荷解密执行行为" | `PatchEtwAmsi()`（`MainAgent.cpp`）：把 `ntdll!EtwEventWrite`、`amsi!AmsiScanBuffer` 改成 `PAGE_READWRITE` → 打补丁 → 还原 `PAGE_EXECUTE_READ`；以及 BOF 加载器把段从 RW 改成 RX（`bof_loader.cpp:222`）、`Boffer.cpp:134` 的 RX | ① AMSI/ETW 补丁做成编译开关（默认关）；② BOF 段一次性按 `PAGE_EXECUTE_READWRITE` 分配、**不再调用 `NtProtectVirtualMemory`**（回到官方行为），消除"保护属性变更"事件 |
+| "系统敏感操作" | 同上（对 `ntdll`/`amsi` 代码段写入）+ 令牌操作 | 同上；令牌操作属功能必需，只能通过减少无关 API 调用降低权重 |
+| "将函数插入到线程的 APC 队列中，常用于线程注入" | 本仓库**没有任何 `NtQueueApcThread` 调用点**（只有 `Syscalls.h` 里的声明/封装）→ 大概率是沙盒把"堆上代码 + 新线程"归类为 APC 注入 | 需要实测确认：关掉 BOF（不执行）后再丢沙盒，看该条是否消失 |
