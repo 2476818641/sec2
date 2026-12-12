@@ -505,3 +505,30 @@ extern "C" void __cxa_finalize(void*)
 {
 }
 #endif
+//=============================================================================
+// C++ 运行时最小胶水（强符号：我们自己提供后，链接器就不会再去拉 libstdc++ 的 pure.o；`r`n// 注意 clang 在 mingw 下把 __attribute__((weak)) 编成 IMAGE_SYM_CLASS_WEAK_EXTERNAL，`r`n// 那等于"未定义 + 默认别名"，满足不了引用 —— 实测踩过，所以这里必须用强符号。）
+//
+// clang 编出来的对象里，抽象基类的 vtable 会引用 __cxa_pure_virtual。
+// 如果我们用 -nodefaultlibs 链接（为了不让 EXE 导入 libstdc++-6.dll ——
+// Windows 上没有这个 DLL，沙盒会报"依赖缺失无法分析"），就必须自己提供它。
+//=============================================================================
+#define BEACON_WEAK_CXA 1
+
+#if !defined(IAT_HIDING)   /* IAT_HIDING 构建在上面已有强符号版本 */
+extern "C" void __cxa_pure_virtual(void)
+{
+    for (;;) { }
+}
+
+extern "C" void __cxa_deleted_virtual(void)
+{
+    for (;;) { }
+}
+
+/* clang 给带 .xdata 的函数挂的 SEH 人格函数（正常路径不会执行；-nodefaultlibs 下需自带） */
+extern "C" int __gxx_personality_seh0(void* a, void* b, void* c, void* d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    return 1;   /* ExceptionContinueSearch */
+}
+#endif  /* !IAT_HIDING */
