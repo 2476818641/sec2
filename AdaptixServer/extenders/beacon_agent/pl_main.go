@@ -556,6 +556,162 @@ func (p *PluginAgent) GenerateProfiles(profile adaptix.BuildProfile) ([][]byte, 
 	return agentProfiles, nil
 }
 
+/* ============================================================================
+   clang 交叉到 Windows 的工具链探测（跨发行版）
+   ----------------------------------------------------------------------------
+   各发行版把 mingw 工具链放在不同位置，历史踩坑顺序：
+     ① 宿主 ld + 无库路径            -> cannot find -lkernel32
+     ② -fuse-ld=lld 挑到 ELF 的 lld  -> unknown file type (COFF)
+     ③ libstdc++/libgcc 在 gcc 版本目录 -> cannot find -lstdc++
+     ④ Debian 12 的 CRT 是 UCRT 构建  -> undefined reference to __acrt_iob_func
+     ⑤ CRT 各库互相依赖              -> --start-group 包住
+   这里不写死路径，而是逐项探测；探测不全就让上层回落到 mingw g++。
+   ============================================================================ */
+
+func pathIsDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+func pathIsFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+/* mingwTriple 返回目标三元组 */
+func mingwTriple(arch string) string {
+	if arch == "x86" {
+		return "i686-w64-mingw32"
+	}
+	return "x86_64-w64-mingw32"
+}
+
+/* clangCrossProbe 探测 mingw 的 bin / ld / 库目录，返回这些路径与各自是否找到 */
+type clangCrossProbe struct {
+	Triple  string
+	BinDir  string
+	LdPath  string
+	LibDirs []string
+}
+
+func probeClangCross(arch string) clangCrossProbe {
+	p := clangCrossProbe{Triple: mingwTriple(arch)}
+
+	binCands := []string{
+		"/usr/" + p.Triple + "/bin", // Debian/Ubuntu mingw-w64
+		"/usr/lib/mingw-w64-tools/" + p.Triple + "/bin",
+		"/usr/bin", // 兜底：工具直接装在 /usr/bin
+	}
+	for _, d := range binCands {
+		if pathIsDir(d) {
+			p.BinDir = d
+			break
+		}
+	}
+
+	ldCands := []string{
+		"/usr/bin/" + p.Triple + "-ld", // Debian/Ubuntu/Arch
+		"/usr/" + p.Triple + "/bin/ld",
+		"/usr/lib/mingw-w64-tools/" + p.Triple + "/bin/ld",
+		"/usr/local/bin/" + p.Triple + "-ld",
+	}
+	for _, f := range ldCands {
+		if pathIsFile(f) {
+			p.LdPath = f
+			break
+		}
+	}
+
+	libCands := []string{
+		"/usr/" + p.Triple + "/lib", // Debian/Ubuntu/Arch
+		"/usr/" + p.Triple + "/lib64",
+		"/usr/lib/mingw/sys-root/mingw/lib", // Fedora 交叉包
+		"/usr/lib/gcc/" + p.Triple,          // 无版本号的兜底
+	}
+	for _, d := range libCands {
+		if pathIsDir(d) {
+			p.LibDirs = append(p.LibDirs, d)
+		}
+	}
+	/* gcc 运行时库目录带版本号（12-posix / 12-win32 / 13-posix ...），全部纳入，顺序不敏感 */
+	for _, pattern := range []string{
+		"/usr/lib/gcc/" + p.Triple + "/*",
+		"/usr/lib/gcc-cross/" + p.Triple + "/*",
+	} {
+		if dirs, err := filepath.Glob(pattern); err == nil {
+			for _, d := range dirs {
+				if pathIsDir(d) {
+					p.LibDirs = append(p.LibDirs, d)
+				}
+			}
+		}
+	}
+	return p
+}
+
+/* clangCrossReady 判断交叉工具链是否够用（不够就让上层回落 gcc） */
+func clangCrossReady(arch string) bool {
+	p := probeClangCross(arch)
+	if p.LdPath == "" || len(p.LibDirs) == 0 {
+		return false
+	}
+	for _, d := range p.LibDirs {
+		if pathIsFile(d + "/libkernel32.a") {
+			return true
+		}
+	}
+	return false
+}
+
+/* clangCrossFlags 返回 (要加进 lFlags 的, 要加进 postLibs 的, 说明日志) */
+func clangCrossFlags(arch string) (string, string, string) {
+	if runtime.GOOS != "linux" {
+		/* Windows(msys2)：工具链自带正确路径 */
+		return "", " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32", ""
+	}
+
+	p := probeClangCross(arch)
+	lFlags := ""
+	postLibs := ""
+
+	if p.BinDir != "" {
+		lFlags += " -B" + p.BinDir
+	}
+	if p.LdPath != "" {
+		lFlags += " -fuse-ld=" + p.LdPath
+	}
+	for _, d := range p.LibDirs {
+		postLibs += " -L" + d
+	}
+
+	has := func(name string) bool {
+		for _, d := range p.LibDirs {
+			if pathIsFile(d + "/" + name) {
+				return true
+			}
+		}
+		return false
+	}
+
+	/* CRT：UCRT 版发行版要 -lucrt；老的是 msvcrt；libmoldname 在部分版本里没有 */
+	crt := "-lmingw32 -lmingwex"
+	if has("libmoldname.a") {
+		crt += " -lmoldname"
+	}
+	if has("libucrt.a") {
+		crt += " -lucrt"
+	}
+	if has("libmsvcrt.a") {
+		crt += " -lmsvcrt"
+	}
+	/* 用 group 包住，避免 CRT 库之间的循环依赖受顺序影响 */
+	postLibs += " -Wl,--start-group " + crt + " -ladvapi32 -lshell32 -luser32 -lkernel32 -Wl,--end-group"
+
+	info := fmt.Sprintf("clang cross: triple=%s bin=%s ld=%s libs=%d crt=%s",
+		p.Triple, p.BinDir, p.LdPath, len(p.LibDirs), crt)
+	return lFlags, postLibs, info
+}
+
 /*
 clangCompilerFor 返回可用的 clang 编译器名（找不到返回空串）。
 
@@ -671,15 +827,22 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	   MSE / ESET / 卡巴 / IKARUS / GDATA / OneStatic 的家族检出会一起消失。
 	   所以构建机上只要有 clang++ 就优先用 clang，否则回落到 mingw g++（行为不变）。 */
 	if cand := clangCompilerFor(generateConfig.Arch); cand != "" {
-		Compiler = cand
-		useClang = true
-		/* 裸 clang++ 在 Linux 上默认目标是 ELF，必须显式指定 Windows 目标；
-		   Debian/Ubuntu 不带 arch 前缀的 clang 包装器，所以这里补 --target。 */
-		if strings.HasPrefix(cand, "clang") {
-			if generateConfig.Arch == "x86" {
-				clangTarget = " --target=i686-w64-windows-gnu"
-			} else {
-				clangTarget = " --target=x86_64-w64-windows-gnu"
+		/* Linux 上如果 mingw 交叉工具链不全（没 ld / 没库 / 没 libkernel32.a），
+		   直接回落 mingw g++：宁可出 gcc 版（能上线），也不要留一个编不过的构建。 */
+		if runtime.GOOS == "linux" && !clangCrossReady(generateConfig.Arch) {
+			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_ERROR,
+				fmt.Sprintf("[!] clang 交叉工具链不完整（缺 %s-ld / 库目录），回落 mingw g++", mingwTriple(generateConfig.Arch)))
+		} else {
+			Compiler = cand
+			useClang = true
+			/* 裸 clang++ 在 Linux 上默认目标是 ELF，必须显式指定 Windows 目标；
+			   Debian/Ubuntu 不带 arch 前缀的 clang 包装器，所以这里补 --target。 */
+			if strings.HasPrefix(cand, "clang") {
+				if generateConfig.Arch == "x86" {
+					clangTarget = " --target=i686-w64-windows-gnu"
+				} else {
+					clangTarget = " --target=x86_64-w64-windows-gnu"
+				}
 			}
 		}
 	}
@@ -804,50 +967,16 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, fmt.Sprintf("Output format: %s, Filename: %s", generateConfig.Format, Filename))
 	_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, "Linking payload...")
 
-	/* clang 交叉编译的收尾参数（对**所有**输出格式生效，和 IAT Hiding / 架构无关）：
-		   - libc++/libunwind/winpthread 必须静态链，否则目标机报 0xC0000135；
-		   - 交叉 clang --target=mingw 不像 gcc 驱动那样自动带 mingw 导入库 / CRT；
-		   - Debian 12 的 libmingw32.a 是 UCRT 构建，缺 -lucrt 会报 __acrt_iob_func 等；
-	     - CRT 各库互相依赖，用 --start-group 包住，顺序不敏感。 */
+	/* clang 交叉编译的收尾参数（对所有输出格式生效，与 IAT Hiding / 架构无关）。
+	   具体路径由 clangCrossFlags 探测（Debian / Ubuntu / Arch / Fedora / msys2 布局不同），
+	   探不到就由上层回落到 mingw g++，不会留下一个编不过的构建。 */
 	if useClang {
 		lFlags += " -static -static-libstdc++"
-
-		if runtime.GOOS == "linux" {
-			triple := "x86_64-w64-mingw32"
-			if generateConfig.Arch == "x86" {
-				triple = "i686-w64-mingw32"
-			}
-			libDir := "/usr/" + triple + "/lib"
-
-			/* ① clang 默认用宿主 ld 且无 mingw 库路径 -> "cannot find -lkernel32"
-			   ② -fuse-ld=lld 会挑到 ELF 的 ld.lld -> "unknown file type"(COFF)
-			   ③ libstdc++/libgcc 在 gcc 的版本目录里 -> "cannot find -lstdc++"
-			   正解：-B 指 mingw bin、-fuse-ld 指 mingw 的 ld、三处 -L 齐全 */
-			lFlags += " -B/usr/" + triple + "/bin"
-			lFlags += " -fuse-ld=/usr/bin/" + triple + "-ld"
-			postLibs += " -L" + libDir
-
-			if gccDirs, err := filepath.Glob("/usr/lib/gcc/" + triple + "/*"); err == nil && len(gccDirs) > 0 {
-				if st, err := os.Stat(gccDirs[len(gccDirs)-1]); err == nil && st.IsDir() {
-					postLibs += " -L" + gccDirs[len(gccDirs)-1]
-				}
-			}
-
-			/* ④ C 运行时：Debian 是 UCRT 构建，需要 -lucrt；有就都加上 */
-			crt := "-lmingw32 -lmingwex -lmoldname"
-			if _, err := os.Stat(libDir + "/libucrt.a"); err == nil {
-				crt += " -lucrt"
-			}
-			if _, err := os.Stat(libDir + "/libmsvcrt.a"); err == nil {
-				crt += " -lmsvcrt"
-			}
-			postLibs += " -Wl,--start-group " + crt + " -ladvapi32 -lshell32 -luser32 -lkernel32 -Wl,--end-group"
-
-			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
-				fmt.Sprintf("clang cross link: triple=%s libs=%s", triple, crt))
-		} else {
-			/* Windows(msys2)：工具链自带正确路径，按原来的简单写法 */
-			postLibs += " -lkernel32 -luser32 -lshell32 -ladvapi32 -lmsvcrt -lmingwex -lmingw32"
+		crossL, crossP, crossInfo := clangCrossFlags(generateConfig.Arch)
+		lFlags += crossL
+		postLibs += crossP
+		if crossInfo != "" {
+			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO, crossInfo)
 		}
 	}
 
