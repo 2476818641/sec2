@@ -362,14 +362,25 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 
 	agentType, agentId, beat, bodyData, err = t.parseBeatAndData(ctx)
 	if err != nil {
-		goto ERR
+		if debugHTTP {
+			fmt.Printf("[http] FAIL parseBeatAndData: %v (from=%s uri=%s host=%q ua=%q hdr=%q)\n",
+				err, ExternalIP, ctx.Request.RequestURI, ctx.Request.Host,
+				ctx.Request.UserAgent(), ctx.Request.Header.Get(t.Config.ParameterName))
+		}
+		t.pageError(ctx)
+		return
 	}
 
 	existed = Ts.TsAgentIsExists(agentId)
 	if !existed {
 		_, err = Ts.TsAgentCreate(agentType, agentId, beat, t.Name, ExternalIP, true)
 		if err != nil {
-			goto ERR
+			if debugHTTP {
+				fmt.Printf("[http] FAIL TsAgentCreate: agent=%s type=%s from=%s err=%v\n",
+					agentId, agentType, ExternalIP, err)
+			}
+			t.pageError(ctx)
+			return
 		}
 	}
 
@@ -383,21 +394,24 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 
 	responseData, err = Ts.TsAgentGetHostedAll(agentId, 0x1900000) // 25 Mb
 	if err != nil {
-		goto ERR
-	} else {
-		html := []byte(strings.ReplaceAll(t.Config.WebPageOutput, "<<<PAYLOAD_DATA>>>", string(responseData)))
-		_, err = ctx.Writer.Write(html)
-		if err != nil {
-			t.pageError(ctx)
-			return
+		if debugHTTP {
+			fmt.Printf("[http] FAIL TsAgentGetHostedAll: agent=%s err=%v\n", agentId, err)
 		}
+		t.pageError(ctx)
+		return
+	}
+
+	html := []byte(strings.ReplaceAll(t.Config.WebPageOutput, "<<<PAYLOAD_DATA>>>", string(responseData)))
+	if debugHTTP {
+		fmt.Printf("[http] OK agent=%s exists=%v from=%s resp=%d bytes\n", agentId, existed, ExternalIP, len(html))
+	}
+	_, err = ctx.Writer.Write(html)
+	if err != nil {
+		t.pageError(ctx)
+		return
 	}
 
 	ctx.AbortWithStatus(http.StatusOK)
-	return
-
-ERR:
-	t.pageError(ctx)
 }
 
 func (t *TransportHTTP) parseBeatAndData(ctx *gin.Context) (string, string, []byte, []byte, error) {
