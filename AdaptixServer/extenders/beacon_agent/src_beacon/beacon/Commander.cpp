@@ -2,23 +2,28 @@
 #include "bof_loader.h"
 #include "Boffer.h"
 
-/* `\\.\pipe\` 明文是常见锚点：源码里用两次异或（HdChrA）存放，编译器折成不可打印字节，
-   运行时还原后拼出管道名（%08lx 由 ApiWin->snprintf 处理）。 */
+/* 管道名前缀在二进制里不留明文：源码里存的是"与 STR_XOR_KEY 异或后的字符"（编译器折叠成
+   不可打印字节），运行时用 HdChrA 还原。注意不能写 HdChrA(HdChrA(c)) —— 常量折叠会把它
+   优化回明文（实测 `\\.\pipe` 又回到了二进制里）。 */
+#define PCH(c) ((char)((c) ^ STR_XOR_KEY))
+
 static void BuildPipeName(char* out, int cap, ULONG id)
 {
 	char prefix[10];
-	prefix[0] = '\\'; prefix[1] = '\\'; prefix[2] = '.'; prefix[3] = '\\';
-	prefix[4] = 'p';  prefix[5] = 'i';  prefix[6] = 'p'; prefix[7] = 'e'; prefix[8] = '\\'; prefix[9] = 0;
+	prefix[0] = PCH('\\'); prefix[1] = PCH('\\'); prefix[2] = PCH('.'); prefix[3] = PCH('\\');
+	prefix[4] = PCH('p');  prefix[5] = PCH('i');  prefix[6] = PCH('p'); prefix[7] = PCH('e');
+	prefix[8] = PCH('\\'); prefix[9] = 0;
 	for (int i = 0; i < 9; i++)
-		prefix[i] = HdChrA(HdChrA(prefix[i]));
+		prefix[i] = HdChrA(prefix[i]);
 
 	char tmpl[6];
-	tmpl[0] = '%'; tmpl[1] = '0'; tmpl[2] = '8'; tmpl[3] = 'l'; tmpl[4] = 'x'; tmpl[5] = 0;
+	tmpl[0] = PCH('%'); tmpl[1] = PCH('0'); tmpl[2] = PCH('8'); tmpl[3] = PCH('l'); tmpl[4] = PCH('x'); tmpl[5] = 0;
 	for (int i = 0; i < 5; i++)
-		tmpl[i] = HdChrA(HdChrA(tmpl[i]));
+		tmpl[i] = HdChrA(tmpl[i]);
 
 	ApiWin->snprintf(out, cap, "%s%s", prefix, tmpl, id);
 }
+
 extern HANDLE g_StoredToken;
 
 void* Commander::operator new(size_t sz) 

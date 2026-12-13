@@ -230,4 +230,5 @@
 #define HASH_FUNC_WAITFORSINGLEOBJECT                0x471fd0f9
 #define HASH_FUNC_CLOSEHANDLE                        0xd9ac2606
 #define HASH_FUNC_CREATETHREAD                       0xf30d4c30
+#define HASH_FUNC_RTLADDVECTOREDEXCEPTIONHANDLER     0x3e5e15a8
 

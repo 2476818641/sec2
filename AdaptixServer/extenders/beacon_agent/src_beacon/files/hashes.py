@@ -255,6 +255,7 @@ GetCurrentThreadId
 WaitForSingleObject
 CloseHandle
 CreateThread
+RtlAddVectoredExceptionHandler
 """
 
 ##############################################

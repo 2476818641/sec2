@@ -246,11 +246,6 @@ func (t *TransportHTTP) Start(ts Teamserver) error {
 
 	} else {
 		fmt.Printf("   Started listener '%s': http://%s:%d\n", t.Name, t.Config.HostBind, t.Config.PortBind)
-		if os.Getenv("ADAPTIX_DEBUG_HTTP") != "" {
-			fmt.Printf("[http] config: uris=%v ua=%v host_header=%v beat_header=%q enc_key_len=%d page_out=%d bytes\n",
-				t.Config.Uri, t.Config.UserAgent, t.Config.HostHeader, t.Config.ParameterName,
-				len(t.Config.EncryptKey), len(t.Config.WebPageOutput))
-		}
 
 		go func() {
 			err = t.Server.ListenAndServe()
@@ -301,16 +296,6 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		existed      bool
 	)
 
-	/* 诊断开关：ADAPTIX_DEBUG_HTTP=1 时把每个请求的来源/方法/URI/UA/Host 打到服务端日志。
-	   用它可以一句话分辨"请求有没有到、被哪条校验挡掉"（URI / Host / UA 任一不匹配都会
-	   回 404 页，agent 侧看不到任何原因）。 */
-	debugHTTP := os.Getenv("ADAPTIX_DEBUG_HTTP") != ""
-	if debugHTTP {
-		fmt.Printf("[http] %s %s from=%s ua=%q host=%q\n",
-			ctx.Request.Method, ctx.Request.RequestURI,
-			ctx.Request.RemoteAddr, ctx.Request.UserAgent(), ctx.Request.Host)
-	}
-
 	// Validate URI against configured URIs (newline-separated)
 	uriValid := false
 	u, err := url.Parse(ctx.Request.RequestURI)
@@ -324,9 +309,6 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		}
 	}
 	if !uriValid {
-		if debugHTTP {
-			fmt.Printf("[http] REJECT uri: got=%q want=%v\n", u.Path, t.Config.Uri)
-		}
 		t.pageError(ctx)
 		return
 	}
@@ -342,9 +324,6 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 			}
 		}
 		if !hhValid {
-			if debugHTTP {
-				fmt.Printf("[http] REJECT host: got=%q want=%v\n", requestHost, t.Config.HostHeader)
-			}
 			t.pageError(ctx)
 			return
 		}
@@ -361,9 +340,6 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		}
 	}
 	if !uaValid {
-		if debugHTTP {
-			fmt.Printf("[http] REJECT ua: got=%q want=%v\n", requestUA, t.Config.UserAgent)
-		}
 		t.pageError(ctx)
 		return
 	}
@@ -376,11 +352,6 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 
 	agentType, agentId, beat, bodyData, err = t.parseBeatAndData(ctx)
 	if err != nil {
-		if debugHTTP {
-			fmt.Printf("[http] FAIL parseBeatAndData: %v (from=%s uri=%s host=%q ua=%q hdr=%q)\n",
-				err, ExternalIP, ctx.Request.RequestURI, ctx.Request.Host,
-				ctx.Request.UserAgent(), ctx.Request.Header.Get(t.Config.ParameterName))
-		}
 		t.pageError(ctx)
 		return
 	}
@@ -389,17 +360,9 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 	if !existed {
 		_, err = Ts.TsAgentCreate(agentType, agentId, beat, t.Name, ExternalIP, true)
 		if err != nil {
-			if debugHTTP {
-				fmt.Printf("[http] FAIL TsAgentCreate: agent=%s type=%s from=%s err=%v\n",
-					agentId, agentType, ExternalIP, err)
-			}
 			t.pageError(ctx)
 			return
 		}
-	}
-
-	if debugHTTP {
-		fmt.Printf("[http] agent=%s exists=%v from=%s tick=ok\n", agentId, existed, ExternalIP)
 	}
 
 	_ = Ts.TsAgentSetTick(agentId, t.Name)
@@ -408,17 +371,11 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 
 	responseData, err = Ts.TsAgentGetHostedAll(agentId, 0x1900000) // 25 Mb
 	if err != nil {
-		if debugHTTP {
-			fmt.Printf("[http] FAIL TsAgentGetHostedAll: agent=%s err=%v\n", agentId, err)
-		}
 		t.pageError(ctx)
 		return
 	}
 
 	html := []byte(strings.ReplaceAll(t.Config.WebPageOutput, "<<<PAYLOAD_DATA>>>", string(responseData)))
-	if debugHTTP {
-		fmt.Printf("[http] OK agent=%s exists=%v from=%s resp=%d bytes\n", agentId, existed, ExternalIP, len(html))
-	}
 	_, err = ctx.Writer.Write(html)
 	if err != nil {
 		t.pageError(ctx)

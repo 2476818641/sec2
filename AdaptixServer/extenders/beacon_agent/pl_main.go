@@ -1023,7 +1023,8 @@ func (p *PluginAgent) BuildPayload(profile adaptix.BuildProfile, agentProfiles [
 	      产物只依赖 KERNEL32 + msvcrt（Win7 SP1 自带），体积 ≈120KB。
 	      （备选 -static-libstdc++ 也能去依赖，但体积会到 ≈256KB。）
 	   ② 链接本体由 mingw g++ 驱动完成（CRT 解析顺序它自带正确 spec）；
-	      只有 Linker 仍是 clang 时才需要手工补 --target 与 mingw 库路径。 */
+	      当前 Linker 恒为 <arch>-w64-mingw32-g++，所以下面的 clang-链接分支不会执行，
+	      保留它是为了以后若真的切回 clang 链接（Linker 以 clang 开头）时无需再补代码。 */
 	if useClang {
 		lFlags += " -nodefaultlibs"
 		/* -nodefaultlibs 同时会去掉默认的 Win32 导入库（kernel32 等），必须显式补上；
