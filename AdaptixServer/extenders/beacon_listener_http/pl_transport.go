@@ -293,7 +293,18 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		beat         []byte
 		bodyData     []byte
 		responseData []byte
+		existed      bool
 	)
+
+	/* 诊断开关：ADAPTIX_DEBUG_HTTP=1 时把每个请求的来源/方法/URI/UA/Host 打到服务端日志。
+	   用它可以一句话分辨"请求有没有到、被哪条校验挡掉"（URI / Host / UA 任一不匹配都会
+	   回 404 页，agent 侧看不到任何原因）。 */
+	debugHTTP := os.Getenv("ADAPTIX_DEBUG_HTTP") != ""
+	if debugHTTP {
+		fmt.Printf("[http] %s %s from=%s ua=%q host=%q\n",
+			ctx.Request.Method, ctx.Request.RequestURI,
+			ctx.Request.RemoteAddr, ctx.Request.UserAgent(), ctx.Request.Host)
+	}
 
 	// Validate URI against configured URIs (newline-separated)
 	uriValid := false
@@ -354,11 +365,16 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		goto ERR
 	}
 
-	if !Ts.TsAgentIsExists(agentId) {
+	existed = Ts.TsAgentIsExists(agentId)
+	if !existed {
 		_, err = Ts.TsAgentCreate(agentType, agentId, beat, t.Name, ExternalIP, true)
 		if err != nil {
 			goto ERR
 		}
+	}
+
+	if debugHTTP {
+		fmt.Printf("[http] agent=%s exists=%v from=%s tick=ok\n", agentId, existed, ExternalIP)
 	}
 
 	_ = Ts.TsAgentSetTick(agentId, t.Name)
