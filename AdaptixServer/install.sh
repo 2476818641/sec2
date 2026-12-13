@@ -555,6 +555,7 @@ main() {
     make_cert || exit 1
     ask_config || exit 1
     check_exposure
+    check_ports || exit 1
     install_service
 
     if [ "${SVC_INSTALLED:-0}" = "1" ]; then

@@ -545,6 +545,7 @@ func (tc *TsConnector) Start(finished *chan bool) {
 
 	if tc.httpServer == nil || tc.httpServer.HTTP == nil || tc.httpServer.TLS == nil {
 		logs.Error("", "HTTP server configuration is not initialized")
+		*finished <- false
 		return
 	}
 
@@ -616,6 +617,12 @@ func (tc *TsConnector) Start(finished *chan bool) {
 	//err := tc.Engine.RunTLS(host, tc.Cert, tc.Key)
 	if err != nil {
 		logs.Error("", "Failed to start HTTP Server: "+err.Error())
+		if strings.Contains(err.Error(), "address already in use") {
+			logs.Error("", "端口被占用：先停掉旧实例（systemctl stop adaptix / pkill -f adaptixserver），或在 profile.yaml 里换一个端口")
+		}
+		/* 绑定失败必须让主进程退出：否则外层一直挂着还打印 "server is ready"，
+		   客户端连不上却看不出原因（2026-12-13 实测踩到）。 */
+		*finished <- false
 		return
 	}
 	*finished <- true

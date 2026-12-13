@@ -225,7 +225,11 @@ func (ts *Teamserver) Start() {
 
 	go ts.TsAgentTickUpdate()
 
-	<-stopped
+	ok := <-stopped
+	if !ok {
+		logs.Error("", "Teamserver 启动失败（HTTP/HTTPS 端口未能绑定），进程退出")
+		os.Exit(1)
+	}
 	logs.Warn("", "Teamserver finished")
 	os.Exit(0)
 }
