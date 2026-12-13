@@ -1,0 +1,21 @@
+# 换行/编码约定（避免 Windows 脚本在仓库往返后失效）
+#
+# .ps1 里有中文，必须保持 UTF-8 **带 BOM** 且 CRLF：
+#   没有 BOM 时，Windows PowerShell 5.1 会按本地 ANSI(GBK) 解码，
+#   中文变乱码后把字符串引号吃掉 → "语句块中缺少右 }" 之类的语法错误（实测踩过）。
+*.ps1     text eol=crlf
+*.cmd     text eol=crlf
+*.bat     text eol=crlf
+
+# Linux 脚本/Makefile 保持 LF
+*.sh      text eol=lf
+Makefile  text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+
+# 二进制/生成物
+*.exe     binary
+*.dll     binary
+*.o       binary
+*.so      binary
+*.bin     binary

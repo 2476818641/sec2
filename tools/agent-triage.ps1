@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   agent-triage.ps1 —— 在"agent 上不了线"的那台 Windows 上跑一遍，定位是"跑不起来"还是"连不出去"。
 
@@ -35,10 +35,24 @@ function Ok($m)   { $script:ok   += $m; Write-Host ("  [ OK ] "   + $m) -Foregro
 function Bad($m)  { $script:bad  += $m; Write-Host ("  [FAIL] "   + $m) -ForegroundColor Red }
 function Warn($m) { $script:warn += $m; Write-Host ("  [WARN] "   + $m) -ForegroundColor Yellow }
 function Sec($m)  { Write-Host ""; Write-Host ("== " + $m + " ==") -ForegroundColor Cyan }
+function Get-SysInfo([string]$Class, [string]$Namespace = 'root\cimv2') {
+    # PowerShell 5.1 某些机器上 CimCmdlets 自动加载会失败，退回到 Get-WmiObject
+    try { return @(Get-CimInstance -ClassName $Class -Namespace $Namespace -ErrorAction Stop) } catch { }
+    try { return @(Get-WmiObject  -Class $Class -Namespace $Namespace -ErrorAction Stop) } catch { }
+    return @()
+}
 
 Write-Host "agent 上线失败排查" -ForegroundColor White
 Write-Host ("  主机: " + $env:COMPUTERNAME + "  用户: " + $env:USERNAME + "  时间: " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
-Write-Host ("  OS  : " + (Get-CimInstance Win32_OperatingSystem).Caption + " " + [Environment]::OSVersion.Version)
+$osName = ""
+try {
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $osName = "$($cv.ProductName) $($cv.DisplayVersion) build $($cv.CurrentBuild).$($cv.UBR)"
+} catch {
+    $osInfo = Get-SysInfo 'Win32_OperatingSystem'
+    if ($osInfo.Count) { $osName = $osInfo[0].Caption }
+}
+Write-Host ("  OS  : " + $osName + "  (" + [Environment]::OSVersion.Version + ")")
 
 # ============================================================ 1. 样本本体
 Sec "1/6 样本本体"
@@ -49,7 +63,7 @@ if (-not (Test-Path $AgentPath)) {
 }
 $fi = Get-Item $AgentPath
 $bytes = [System.IO.File]::ReadAllBytes($AgentPath)
-$sha = (Get-FileHash $AgentPath -Algorithm SHA256).Hash.ToLower()
+try { $sha = (Get-FileHash $AgentPath -Algorithm SHA256).Hash.ToLower() } catch { $sha = ([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '' }
 Write-Host ("  大小: {0} 字节" -f $fi.Length)
 Write-Host ("  SHA256: " + $sha)
 
@@ -159,6 +173,7 @@ Sec "3/6 杀软/EDR 是否拦截过"
 $mpChecked = $false
 if ($PSVersionTable.PSEdition -eq 'Desktop') {
     try {
+        Import-Module Defender -ErrorAction SilentlyContinue
         $mp = Get-MpComputerStatus -ErrorAction Stop
         $mpChecked = $true
         Write-Host ("  Defender 实时保护: " + $mp.RealTimeProtectionEnabled + "  Tamper: " + $mp.IsTamperProtected)
@@ -167,7 +182,7 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
             Bad ("发现 Defender 检测记录 " + $det.Count + " 条：")
             $det | ForEach-Object { Write-Host ("      " + $_.InitialDetectionTime + "  " + ($_.Resources -join ';')) }
         } else { Ok "Defender 无检测记录" }
-    } catch { Warn ("Defender 查询失败: " + $_.Exception.Message) }
+    } catch { Warn ("Defender 模块不可用（常见于装了第三方杀软后 Defender 被接管）：" + $_.Exception.Message) }
 }
 if (-not $mpChecked) {
     try {
@@ -182,7 +197,7 @@ if (-not $mpChecked) {
 }
 
 try {
-    $third = Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction SilentlyContinue
+    $third = Get-SysInfo 'AntiVirusProduct' 'root\SecurityCenter2'
     if ($third) { Write-Host ("  已注册的杀软: " + (($third | ForEach-Object { $_.displayName }) -join ', ')) }
 } catch { }
 
@@ -194,6 +209,10 @@ if ([string]::IsNullOrWhiteSpace($Callback)) {
     $parts = $Callback.Split(':')
     $host_ = $parts[0]; $port_ = if ($parts.Count -gt 1) { [int]$parts[1] } else { 443 }
 
+    $isIp = $host_ -match '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+    if ($isIp) {
+        Ok ("回调地址是裸 IP（跳过 DNS）: " + $host_)
+    } else {
     try {
         $dns = Resolve-DnsName $host_ -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 6
         if ($dns) {
@@ -202,6 +221,7 @@ if ([string]::IsNullOrWhiteSpace($Callback)) {
             if ($priv) { Warn "解析到内网地址（DNS 劫持/企业 DNS？agent 会连不出去）" }
         } else { Bad ("DNS 无解析结果: " + $host_) }
     } catch { Bad ("DNS 解析失败: " + $_.Exception.Message) }
+    }
 
     $t = Test-NetConnection -ComputerName $host_ -Port $port_ -InformationLevel Quiet -WarningAction SilentlyContinue
     if ($t) { Ok ("TCP " + $host_ + ":" + $port_ + " 可达") } else { Bad ("TCP " + $host_ + ":" + $port_ + " 不可达（防火墙/企业网络/端口被封）") }
@@ -218,19 +238,40 @@ if ([string]::IsNullOrWhiteSpace($Callback)) {
 
 # ============================================================ 5. 虚拟化/反模拟器门
 Sec "5/6 虚拟化状态（关系到反模拟器门是否误判）"
+$model = ""; $vendor = ""; $hv = "?"
 try {
-    $cs = Get-CimInstance Win32_ComputerSystem
-    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-    Write-Host ("  HypervisorPresent: " + $cs.HypervisorPresent + "   Model: " + $cs.Model + "   CPU: " + $cpu.Name)
-    $vmModel = $cs.Model -match 'Virtual|VMware|VirtualBox|KVM|QEMU|Hyper-V';
-    $vmCpu = $cpu.Name -match 'QEMU|Virtual|VMware|Hyper-V';
-    if ($vmModel -or $vmCpu) {
-        Warn "本机是虚拟机（Model/CPU 命中特征）→ 反模拟器门（TSC 确定性 + 预算烧穿）可能误判，用 -DNO_ANTI_EMU 版对照"
-    } elseif ($cs.HypervisorPresent) {
-        Warn "HypervisorPresent=True（本机开了 Hyper-V/WSL2/内存完整性）→ 反模拟器门有小概率误判，若进程秒退就用 -DNO_ANTI_EMU 版对照"
-    } else { Ok "物理机（无反模拟器误判风险）" }
-} catch { Warn "读取虚拟化状态失败" }
+    $bios = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -ErrorAction Stop
+    $model = ("$($bios.SystemManufacturer) $($bios.SystemProductName)").Trim()
+} catch { }
+try {
+    $disk = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Disk\Enum' -ErrorAction Stop).'0'
+    if ($disk) { $vendor = [string]$disk }
+} catch { }
+$cpuArr = Get-SysInfo 'Win32_Processor'
+$cpuName = if ($cpuArr.Count) { $cpuArr[0].Name } else { "" }
+if (-not $cpuName) {
+    try { $cpuName = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -ErrorAction Stop).ProcessorNameString } catch { }
+}
+$csArr  = Get-SysInfo 'Win32_ComputerSystem'
+if ($csArr.Count) {
+    $hv = [string]$csArr[0].HypervisorPresent
+    if (-not $model) { $model = [string]$csArr[0].Model }
+}
+Write-Host ("  型号: " + $(if ($model) { $model } else { "（读不到）" }) + "   CPU: " + $(if ($cpuName) { $cpuName } else { "（读不到）" }) + "   HypervisorPresent: " + $hv)
+if ($vendor) { Write-Host ("  系统盘设备: " + $vendor) }
 
+$vmHit = ($model -match 'Virtual|VMware|VirtualBox|KVM|QEMU|Hyper|innotek|Bochs|Xen') -or
+         ($cpuName -match 'QEMU|VMware|Virtual') -or
+         ($vendor -match 'VMware|VirtualBox|QEMU|Msft Virtual|Xen')
+if ($vmHit) {
+    Warn "本机是虚拟机（型号/CPU/磁盘命中 VM 特征）→ 反模拟器门可能误判，用 -NoAntiEmu 版对照"
+} elseif ($hv -eq "False") {
+    Ok "物理机（HypervisorPresent=False）→ 无反模拟器误判风险"
+} elseif ($vendor -and -not $vmHit) {
+    Ok ("物理机（系统盘为真实硬件：" + $vendor + "）→ 反模拟器误判风险低")
+} else {
+    Warn "虚拟化状态读不到；若进程秒退，直接试用 -NoAntiEmu 版"
+}
 # ============================================================ 6. 结论
 Sec "6/6 结论"
 if ($proc -and -not $proc.HasExited) { try { Stop-Process -Id $proc.Id -Force } catch { } }
@@ -247,3 +288,4 @@ Write-Host "  1) 若第 2 项显示进程秒退 → 换 -DNO_ANTI_EMU 构建再�
 Write-Host "  2) 若第 4 项 TCP 不通      → 用浏览器/curl 访问同一 host:port，确认是否企业网络限制"
 Write-Host "  3) 若第 3 项有检测记录     → 换签名版本或白加黑宿主，别在同机反复试（样本会被拉黑）"
 Write-Host "  4) 若全部通过但没上线     → 在服务端看是否有该 IP 的请求（tcpdump/nginx 日志），区分「到达但被丢」vs「根本没到」"
+
