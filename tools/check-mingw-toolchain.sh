@@ -6,7 +6,7 @@
 #   sh tools/check-mingw-toolchain.sh            # 检查 x64
 #   sh tools/check-mingw-toolchain.sh i686       # 检查 x86
 #
-# 输出每一项的路径；缺哪项就装对应包（见 BUILD-TOOLCHAIN.md）。
+# 输出每一项的路径；缺哪项就装对应包（见 OPERATIONS.md 第 2.2 节）。
 # 全部 OK 时退出码 0，否则 1。
 #
 # 这套探测与 AdaptixServer 的 extender（pl_main.go: probeClangCross）完全一致，
