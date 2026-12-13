@@ -3,14 +3,32 @@ name: Build and Release
 on:
   push:
     branches: [main]
+    # 只改文档/图片/许可证时不做编译（省 CI 时间，也不产生无意义的新 Release）。
+    # 注意：
+    #   · tag 推送不受 paths-ignore 影响，打 tag 一定触发；
+    #   · deploy/ 与 tools/ 会被打包进服务端产物，改动它们仍然需要重新编译，故不忽略。
     paths-ignore:
       - '**.md'
       - '**.txt'
+      - 'docs/**'
+      - 'LICENSE*'
+      - '**.png'
+      - '**.jpg'
+      - '**.svg'
+      - '.gitignore'
+      - '.editorconfig'
   pull_request:
     branches: [main]
     paths-ignore:
       - '**.md'
       - '**.txt'
+      - 'docs/**'
+      - 'LICENSE*'
+      - '**.png'
+      - '**.jpg'
+      - '**.svg'
+      - '.gitignore'
+      - '.editorconfig'
   workflow_dispatch:
 
 permissions:
@@ -209,6 +227,10 @@ jobs:
           cp AdaptixServer/install.sh dist-server/
           cp tools/check-mingw-toolchain.sh dist-server/
           chmod +x dist-server/install.sh dist-server/check-mingw-toolchain.sh
+          # 反扫描用的 nginx 前置配置（install.sh 的暴露检查也会提到它）
+          mkdir -p dist-server/deploy/snippets
+          cp deploy/nginx-c2.conf dist-server/deploy/ 2>/dev/null || true
+          cp deploy/snippets/c2-proxy.conf dist-server/deploy/snippets/ 2>/dev/null || true
           for dir in AdaptixServer/extenders/*/; do
             name=$(basename "$dir")
             mkdir -p "dist-server/extenders/$name"
@@ -242,24 +264,78 @@ jobs:
           tag_name: v1.2-${{ github.run_number }}
           name: AdaptixC2 v1.2 (Build #${{ github.run_number }})
           body: |
-            ## AdaptixC2 v1.2 — 汉化版
+            ## AdaptixC2 v1.2 — 汉化 + 加固版
 
-            - **客户端**: 支持中/英文界面切换，系统语言自动检测
-            - **服务端**: 原版 Linux 服务端
+            客户端汉化（中/英切换、系统语言自动检测），服务端与 Agent 做了签名/行为层面的加固。
 
             ### 文件说明
-            - `AdaptixClient-Windows.zip` — Windows 客户端（解压即用）
-            - `AdaptixClient-Linux.tar.gz` — Linux 客户端
-            - `AdaptixServer-Linux.tar.gz` — Linux 服务端（含 extenders）
+            | 文件 | 内容 |
+            |---|---|
+            | `AdaptixClient-Windows.zip` | Windows 客户端（解压即用） |
+            | `AdaptixClient-Linux.tar.gz` | Linux 客户端 |
+            | `AdaptixServer-Linux.tar.gz` | Linux 服务端（含 extenders + 预编译 agent 对象 + `install.sh`） |
+
+            ### 一条命令部署服务端（Linux）
+
+            ```bash
+            tar -xzf AdaptixServer-Linux.tar.gz && cd ./
+            chmod +x install.sh && sudo ./install.sh
+            ```
+
+            向导会依次完成：
+            1. **环境探测**：python3 / openssl / clang 交叉工具链（端到端编一个最小 PE 验证）/ 端口占用；
+            2. **证书**：使用已有证书（输入 `.cer` + `.key`，自动做配对校验）或自签（397 天，CN/SAN 用你的域名）；
+            3. **配置**：监听端口与团队密码（回车保持现值，改前自动备份 `profile.yaml`）；
+            4. **暴露面检查**：teamserver 是否绑 `0.0.0.0`、对外端口清单、自签证书告警；
+            5. **systemd 服务**（可选）：开机自启 + 崩溃拉起；可选「证书变化自动重启」（`adaptix-cert.path`）。
+
+            ### 生成 agent 的关键判据
+
+            生成日志里应有这两行，否则产物是 gcc 编的（家族特征会回来）：
+
+            ```
+            [*] Compiler: clang++ (clang=true) → Linker: x86_64-w64-mingw32-g++
+            [*] Payload: ~120KB, sections=10, compiler=clang++
+            ```
+
+            产物自查：
+
+            ```bash
+            python tools/pe_deps.py agent.x64.exe     # 依赖应只有 KERNEL32.dll + msvcrt.dll
+            python tools/sig_audit.py agent.x64.exe   # RICH: 有；段名无 .rodata/.idata
+            ```
+
+            ### 本轮改动要点
+
+            - **静态身份**：agent 代码对象改由 **clang** 编译（28 引擎沙盒检出 5 → 0）；
+              生成时内置 PE 归一化（RICH / 段名 / 时间戳 / 校验和）；每构建随机 API 哈希种子；
+            - **零外部依赖**：产物只依赖 `KERNEL32.dll` + `msvcrt.dll`（Win7 SP1 起直接可运行），
+              不再导入 `libstdc++-6.dll`（Windows 上不存在，会导致沙盒"依赖缺失无法分析"）；
+            - **行为**：反模拟器门、`WaitReason=UserRequest`、patchless AMSI/ETW（VEH + DR0/DR1，零字节修改）、
+              syscall stub 不再产生"改内存保护为 RX"事件；
+            - **服务端**：teamserver 响应头伪装（`Server: nginx/1.24.0` + 常规安全头）、
+              证书字段像真证书（397 天/SAN/随机组织）、支持随机端点路径与高位端口；
+            - **反扫描**：随包附 `deploy/nginx-c2.conf`（listener 藏 nginx 后、扫描器 UA 过滤、诱饵站兜底）。
 
             ### 服务端运行要求（重要）
-            - **Go 1.25.4**：server 与 extenders 插件用 `GOEXPERIMENT=jsonv2,greenteagc` 编译，
-              若自行重编务必使用相同 Go 版本与 GOEXPERIMENT，否则会报
-              `plugin was built with a different version` 错误。
-            - **生成 Windows agent 需要 mingw-w64**：
-              `sudo apt install -y mingw-w64`
-              （提供 `x86_64-w64-mingw32-g++` 与 `i686-w64-mingw32-g++`）
+
+            - **Go 1.25.4** + `GOEXPERIMENT=jsonv2,greenteagc`：server 与 extenders 插件用该组合编译，
+              自行重编必须一致，否则报 `plugin was built with a different version`。
+            - **生成 Windows agent 需要 clang + mingw 交叉链**：
+              ```bash
+              sudo apt install -y clang binutils-mingw-w64 \
+                   gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix python3
+              sh tools/check-mingw-toolchain.sh    # 部署前自检
+              ```
+              缺组件时服务端会**自动回落 mingw g++**（能上线，但家族特征会命中），
+              想强制失败：`export HELMD_STRICT_CLANG=1`；想强制 gcc：`export HELMD_FORCE_GCC=1`。
             - `adaptixserver`、`profile.yaml`、`404page.html` 必须位于同一目录。
+
+            ### 文档
+
+            - `README.md` —— 项目说明与改动清单
+            - `FORK-DELTA.md` —— 与官方 AdaptixC2 的全部差异（合并上游前必读）
+            - `OPERATIONS.md` —— 构建链路 / 沙盒实测 / 部署 / 反扫描 / 排障速查
           files: |
             AdaptixClient-Windows/AdaptixClient-Windows.zip
             AdaptixClient-Linux/AdaptixClient-Linux.tar.gz
