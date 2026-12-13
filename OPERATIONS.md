@@ -234,3 +234,23 @@ python tools/pe_deps.py agent.x64.exe     # 依赖只有 KERNEL32+msvcrt
 | fiber / 线程池替代 `CreateThread` | 未做 | `ConvertThreadToFiber` / `TpAllocWork` |
 | callstack 伪造 | 未做 | 多模块 `FF D3` gadget 池 |
 | JARM/JA3S（teamserver） | Go TLS | teamserver 前再挂一层 nginx |
+
+---
+
+## 8. 提交与 CI 约定（长期有效）
+
+- **不要每改一处就 push**：一次推送至少合并 **3 个以上**实质改动。
+  每次 push 到 `main` 都会触发完整构建（Win/Linux 客户端 + 服务端），通过后还会自动生成
+  一个新 Release（`v1.2-<run_number>`），刷屏且浪费 CI 时间。
+- **例外**：大阶段性节点且必须用**真实二进制**验证时（生成 agent 丢沙盒、跑 `install.sh` 验证证书/
+  systemd、端到端编 Windows PE），立刻推送并打 tag。
+- 纯文档改动已由 `paths-ignore` 挡住（`**.md` / `docs/**` / `LICENSE*` / 图片），不触发 CI；
+  但仍不需要为文档单独推送，攒到下一次实质改动一起推。
+- **打 tag 一定触发构建**（不受 `paths-ignore` 影响）→ tag 只用在"要出可下载产物"的节点。
+- 交付前必跑的三条自查（任一不通过就不要 push）：
+
+```bash
+python tools/pe_deps.py <agent.exe>        # 依赖只有 KERNEL32+msvcrt
+python tools/sig_audit.py <agent.exe>      # RICH 有、段名无 .rodata/.idata
+sh tools/check-mingw-toolchain.sh          # Linux 上 clang 交叉链齐全
+```
