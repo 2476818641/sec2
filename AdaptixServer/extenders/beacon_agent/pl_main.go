@@ -458,6 +458,23 @@ func (p *PluginAgent) GenerateProfiles(profile adaptix.BuildProfile) ([][]byte, 
 			ansOffset1 := strings.Index(WebPageOutput, "<<<PAYLOAD_DATA>>>")
 			ansOffset2 := len(WebPageOutput[ansOffset1+len("<<<PAYLOAD_DATA>>>"):])
 
+			/* 这些参数全部来自监听器配置（listenerMap）。生成前先做完整性校验：
+			   URI / User-Agent / 心跳头缺任何一项，生成的 agent 都会被服务端校验拒绝
+			   （表现为"请求到了但不上线"，2026-12-13 实测踩过）。 */
+			if len(Uris) == 0 || len(UserAgents) == 0 || strings.TrimSpace(ParameterName) == "" {
+				return nil, fmt.Errorf("监听器配置不完整：uris=%d 条, user_agents=%d 条, hb_header=%q —— agent 必须与监听器一致",
+					len(Uris), len(UserAgents), ParameterName)
+			}
+
+			c2List := ""
+			for i := 0; i < c2Count; i++ {
+				c2List += fmt.Sprintf("%s:%d ", Hosts[i], Ports[i])
+			}
+			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
+				fmt.Sprintf("Transport(from listener '%v'): %s %s ssl=%v uris=%d ua=%d hb=%q",
+					listenerMap["listener_name"], strings.TrimSpace(c2List), HttpMethod, Ssl,
+					len(Uris), len(UserAgents), ParameterName))
+
 			rotationMode := 0 // 0=sequential, 1=random
 			if generateConfig.RotationMode == "random" {
 				rotationMode = 1
@@ -516,10 +533,21 @@ func (p *PluginAgent) GenerateProfiles(profile adaptix.BuildProfile) ([][]byte, 
 			params = append(params, int(port))
 
 		case "dns":
+			/* DNS transport 的 UA 也应当来自监听器；只有监听器确实没配时才用兜底值，
+			   并且把来源打进构建日志，避免"两侧默认值不同"这种静默不一致。 */
 			userAgent := generateConfig.UserAgent
+			fromListener := userAgent != ""
 			if userAgent == "" {
-				userAgent = "Mozilla/5.0 (Windows NT 6.2; rv:20.0) Gecko/20121202 Firefox/20.0"
+				if raw, ok := listenerMap["user_agent"].([]interface{}); ok && len(raw) > 0 {
+					userAgent = strings.TrimSpace(fmt.Sprintf("%v", raw[0]))
+					fromListener = userAgent != ""
+				}
 			}
+			if userAgent == "" {
+				userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+			}
+			_ = Ts.TsAgentBuildLog(profile.BuilderId, adaptix.BUILD_LOG_INFO,
+				fmt.Sprintf("Transport(DNS): ua=%q from_listener=%v", userAgent, fromListener))
 			params, err = buildDNSProfileParams(generateConfig, listenerMap, userAgent)
 			if err != nil {
 				return nil, err
