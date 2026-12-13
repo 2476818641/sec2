@@ -61,9 +61,9 @@ build log 里两条判据：
 
 ```powershell
 # 本地（Windows + msys2）
-.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe            # gcc
-.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe -Clang    # clang
-.axwork\build-beacon.ps1 -Transport http -Arch x64 -Format Exe -IatHiding # 空导入表
+tools\build-beacon-local.ps1 -Transport http -Arch x64 -Format Exe            # gcc
+tools\build-beacon-local.ps1 -Transport http -Arch x64 -Format Exe -Clang    # clang
+tools\build-beacon-local.ps1 -Transport http -Arch x64 -Format Exe -IatHiding # 空导入表
 
 # 服务端生成时的开关
 export HELMD_FORCE_GCC=1     # 强制 gcc（家族特征会回来）

@@ -35,3 +35,11 @@ AdaptixClient/Libs/kddockwidgets/*_export.h
 # macOS
 .DS_Store
 **/.DS_Store
+# 本地测试产物 / 生成物（不入库）
+.axwork/
+helmd-cases/
+server.rsa.crt
+server.rsa.key
+profile.yaml.bak.*
+*.orig
+*.rej
