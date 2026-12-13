@@ -246,6 +246,11 @@ func (t *TransportHTTP) Start(ts Teamserver) error {
 
 	} else {
 		fmt.Printf("   Started listener '%s': http://%s:%d\n", t.Name, t.Config.HostBind, t.Config.PortBind)
+		if os.Getenv("ADAPTIX_DEBUG_HTTP") != "" {
+			fmt.Printf("[http] config: uris=%v ua=%v host_header=%v beat_header=%q enc_key_len=%d page_out=%d bytes\n",
+				t.Config.Uri, t.Config.UserAgent, t.Config.HostHeader, t.Config.ParameterName,
+				len(t.Config.EncryptKey), len(t.Config.WebPageOutput))
+		}
 
 		go func() {
 			err = t.Server.ListenAndServe()
@@ -319,6 +324,9 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		}
 	}
 	if !uriValid {
+		if debugHTTP {
+			fmt.Printf("[http] REJECT uri: got=%q want=%v\n", u.Path, t.Config.Uri)
+		}
 		t.pageError(ctx)
 		return
 	}
@@ -334,6 +342,9 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 			}
 		}
 		if !hhValid {
+			if debugHTTP {
+				fmt.Printf("[http] REJECT host: got=%q want=%v\n", requestHost, t.Config.HostHeader)
+			}
 			t.pageError(ctx)
 			return
 		}
@@ -350,6 +361,9 @@ func (t *TransportHTTP) processRequest(ctx *gin.Context) {
 		}
 	}
 	if !uaValid {
+		if debugHTTP {
+			fmt.Printf("[http] REJECT ua: got=%q want=%v\n", requestUA, t.Config.UserAgent)
+		}
 		t.pageError(ctx)
 		return
 	}
